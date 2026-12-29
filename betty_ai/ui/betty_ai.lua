@@ -601,8 +601,9 @@ local DO = {
 	end,
 }
 
--- runs the orders the LLM asked for (only when it was the player who spoke)
+-- runs the orders the LLM asked for (only when it was the player who spoke); returns why one failed, or nil
 function Betty.runActions(list)
+	local failed
 	for _, a in ipairs(list or {}) do
 		local fn = DO[a]
 		if fn then
@@ -610,9 +611,11 @@ function Betty.runActions(list)
 			if not ok then good, msg = false, "error: " .. tostring(good) end
 			log("order " .. a .. ": " .. tostring(msg))
 			Betty.chatLine("Open Comms", T(good and "Done: %s" or "Could not do it: %s", tostring(msg)))
-			table.insert(Betty.recent, { t = getElapsedTime(), text = "Betty executed the order " .. a .. ": " .. tostring(msg) })
+			table.insert(Betty.recent, { t = getElapsedTime(), text = (good and "Betty executed the order " or "The order failed, ") .. a .. ": " .. tostring(msg) })
+			if not good then failed = tostring(msg) end
 		end
 	end
+	return failed
 end
 
 -- takes the "ACTIONS: ..." line out of the answer and returns the valid orders
@@ -1399,6 +1402,7 @@ function Betty.refreshChat()
 	m.settoprow = nil
 	m.lastInteraction = getElapsedTime()
 	m.shown, m.active, m.fadefactor = true, true, 1
+	m.fadetoprow = m.fadetoprow or 3   -- the game only sets it when a full window fades; without it, a message drawn in the faded one is an error every frame
 	Helper.setChatUpdateHandler(m)
 	Betty.chatCheck = getElapsedTime() + 1
 end
@@ -1478,9 +1482,13 @@ function Betty.chatLine(who, text, thread)
 	if Betty.window then Betty.window.add(who, text, thread) end
 	local prefix = ((ColorText and ColorText["text_chat_message_server"]) or "") .. who .. ": \27X"
 	if __CORE_CHAT_WINDOW and __CORE_CHAT_WINDOW.announcements then
+		-- the game sorts by this time, in whole seconds: lines of the same second need different ones to keep their order
+		local stamp = C.GetCurrentUTCDataTime() * 1000
+		if Betty.lastStamp and stamp <= Betty.lastStamp then stamp = Betty.lastStamp + 1 end
+		Betty.lastStamp = stamp
 		table.insert(__CORE_CHAT_WINDOW.announcements, {
 			text = text, prefix = prefix,
-			timestamp = tostring(C.GetCurrentUTCDataTime() * 1000),
+			timestamp = tostring(stamp),
 			announcement = true, teammessageoftheday = false, betty_ai = true,
 		})
 		Betty.trimChat()
@@ -2657,9 +2665,17 @@ function Betty.handlePlayerText(text, target)
 			Betty.window.wait(thread, "Betty")
 			Betty.ask(text, function(reply, status, subs, actions)
 				if reply then
-					Betty.runActions(actions)
-					Betty.say(reply, subs, { thread = thread })
+					local failed = Betty.runActions(actions)
 					React.lastSpoke = getElapsedTime()
+					if not failed then Betty.say(reply, subs, { thread = thread }) return end
+					-- she answered before knowing the order would fail ("autopilot engaged!"): that answer is dropped and she tells what happened
+					table.remove(Betty.history); table.remove(Betty.history)
+					Betty.window.wait(thread, "Betty")
+					Betty.ask(text .. "\n(The ship's systems could not do it: " .. failed .. ". Tell the captain so in one or two short sentences, and what is missing if it is known. Do not say it is done, and give no more orders.)", function(reply2, _, subs2)
+						if reply2 then reply, subs = reply2, subs2 end
+						Betty.say(reply, subs, { thread = thread })
+						React.lastSpoke = getElapsedTime()
+					end, nil, thread)
 				else
 					noAnswer(status)
 				end

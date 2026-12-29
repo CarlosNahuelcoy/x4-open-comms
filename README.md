@@ -6,6 +6,12 @@ Talk to Betty, your ship's computer, and to the crew aboard. They know what is g
 - You can also use the game's own chat window: `Betty, ...`, `marine, ...`, `crew, ...`, or a name.
 - Interface in English or Spanish. Other languages: copy `extensions\betty_ai\lang\es.txt` and translate it.
 
+| | |
+|---|---|
+| ![A crewman answers on the ship's monitor](images/01_crew_on_the_monitor.jpg)<br>A crewman answers on the ship's monitor | ![Asking Betty about the sector](images/02_talk_to_your_ship.jpg)<br>Asking Betty about the sector |
+| ![The crew talking among themselves](images/04_crew_chats_on_its_own.jpg)<br>The crew talking among themselves | ![It also works from the outside view](images/05_teladi_crewman_outside_view.jpg)<br>It also works from the outside view |
+| ![Betty engaging travel mode](images/06_betty_engages_travel_mode.jpg)<br>Betty engaging travel mode | ![The settings, inside the game](images/07_settings_in_game.jpg)<br>The settings, inside the game |
+
 > To play, get the ready-made .zip from *Releases*. This repository is the source code: it does not include the compiled `llm_bridge.dll` nor the mod's Player2 id (`__P2_CLIENT_ID__` marks its place in `betty_ai.lua`).
 
 ## What you need
