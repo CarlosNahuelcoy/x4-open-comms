@@ -1,0 +1,73 @@
+# Open Comms - default settings.
+# The easiest way to change them is in game: open the Open Comms window (F11) and press the gear button.
+# What you change there is saved to %LOCALAPPDATA%\BettyAI\settings.txt, which overrides this file
+# and survives mod updates. Lines starting with # are comments.
+
+# Language Betty and the crew SPEAK: en = Betty's original voice. Others: es, de, fr, it, pt
+voice_language = en
+
+# Language of the MENUS (this mod's window and settings): en, es, or auto = the game's language, if there is a
+# translation for it in the lang folder
+ui_language = en
+
+# Language of the TEXT (subtitles and chat): en, es, es-es, de, fr, it, pt, or auto = same as the menus.
+# If it differs from the spoken language, the AI translates every line.
+subtitle_language = en
+
+# Voices: native (the game's own voices, cloned on your computer) | player2 | elevenlabs | openai (or compatible) | none
+# Each character can also have a voice of their own: gear button, "Voice of each character".
+voice_engine = native
+
+# What clones the game's voices: pocket (recommended, uses the processor) | omnivoice (needs a powerful NVIDIA card)
+clone_engine = pocket
+
+# Python that has Pocket TTS / OmniVoice installed. auto = the mod looks for it. Or a full path to its python.exe
+python = auto
+omnivoice_python = auto
+
+# Online voices. The keys are not written here: gear button in the game (they are saved in %LOCALAPPDATA%\BettyAI\api_keys.txt)
+elevenlabs_model = eleven_flash_v2_5
+openai_url = https://api.openai.com/v1
+openai_model = gpt-4o-mini-tts
+openai_voices = default
+
+# Pocket quality: high | fast | max  (max is slower than real time in English)
+pocket_quality = high
+pocket_steps = 4
+
+# Also copy what Betty and the crew say into the game chat window (true/false)
+chat_echo = true
+
+# Betty reacts on her own to what happens: combat, missiles, hull, enemies, sectors, trade... (true/false)
+reactions = true
+
+# How much she comments on things that are NOT urgent: low (urgent and important only) | normal | high
+reactivity = normal
+
+# About every how many minutes she talks on her own when things are calm. 0 = never
+chatter_minutes = 8
+
+# Extra personality notes for Betty, in your own words (optional)
+betty_personality =
+
+# About every how many minutes the crew chats among themselves or with Betty when things are calm. 0 = never
+crew_talk_minutes = 6
+
+# When a crew member talks, show their face on the game's comm monitor (true/false)
+crew_comm_portrait = true
+
+# Their face moves its lips while talking (generic movement from game lines, not synced to the words)
+crew_lipsync = true
+
+# When you talk to several at once ("marines, ...", "crew, ..."), how many answer at most
+crew_max_replies = 3
+
+# Key that opens and closes the Open Comms window (your own chat with Betty and the crew).
+# F1 to F12, a letter, a number, INSERT, HOME, END, PAGEUP, PAGEDOWN, PAUSE, or a code like 0x76. none = no window
+chat_key = F11
+
+# Who is selected when the window opens: ship (Betty) | last (the last conversation)
+chat_start = ship
+
+# Interface layer for that window (only change it if it clashes with another menu)
+window_layer = 1

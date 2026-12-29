@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<diff>
+  <add sel="/soundlibrary">
+    <sound id="90104_normal" description="Open Comms: silent carrier lines with lip movement" repeat="1" is3d="1" preload="0">
+      <sample start="voice\90104\comm"/>
+    </sound>
+    <sound id="90104_normal_npc" description="Open Comms: silent carrier lines with lip movement" repeat="1" is3d="1" preload="0">
+      <sample start="voice\90104\comm"/>
+    </sound>
+    <sound id="90104_comm" description="Open Comms: silent carrier lines with lip movement" repeat="1" is3d="1" preload="0">
+      <sample start="voice\90104\comm"/>
+    </sound>
+    <sound id="90104_comm_signalleak" description="Open Comms: silent carrier lines with lip movement" repeat="1" is3d="1" preload="0">
+      <sample start="voice\90104\comm"/>
+    </sound>
+    <sound id="90104_comm_npc" description="Open Comms: silent carrier lines with lip movement" repeat="1" is3d="1" preload="0">
+      <sample start="voice\90104\comm"/>
+    </sound>
+    <sound id="90104_comm_broadcast" description="Open Comms: silent carrier lines with lip movement" repeat="1" is3d="1" preload="0">
+      <sample start="voice\90104\comm"/>
+    </sound>
+  </add>
+</diff>

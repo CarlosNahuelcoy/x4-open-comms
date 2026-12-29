@@ -1,0 +1,639 @@
+<?xml version="1.0" encoding="utf-8"?>
+<mdscript name="BettyAI" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="md.xsd">
+  <!--
+    Open Comms - what Betty knows and what makes her talk.
+    * Context: the Lua asks for a full picture of the situation (ship, sector, target, enemies, cargo, fleet...).
+    * Events: things that happen. Each one goes to the Lua as 'kind|priority|text'
+        3 = urgent (under attack, missiles, low hull, enemies in sight)  -> Betty warns at once
+        2 = important (a ship lost, a station attacked, a relation changes...)
+        1 = normal (changing sector, docking, trading...)   -> she comments sometimes
+      The Lua decides whether she talks (cooldowns, someone already talking, the settings).
+    * Line: speaks a carrier line 90102/N with a native subtitle (the DLL writes the text).
+  -->
+  <cues>
+    <!-- ================= Context ================= -->
+    <cue name="Context" instantiate="true">
+      <conditions>
+        <event_ui_triggered screen="'betty_ai'" control="'context'" />
+      </conditions>
+      <actions>
+        <set_value name="$c" exact="'Captain: ' + player.name + '. Credits: ' + (player.money).formatted.{'%.s %Cr'}" />
+        <do_if value="player.sector">
+          <set_value name="$c" exact="$c + '\nSector: ' + player.sector.knownname + ' (owner: ' + @player.sector.owner.knownname + ', system ' + @player.sector.cluster.knownname + ')'" />
+        </do_if>
+        <do_else>
+          <set_value name="$c" exact="$c + '\nSector: none (on a highway or in transit)'" />
+        </do_else>
+
+        <set_value name="$ship" exact="player.occupiedship" />
+        <do_if value="$ship">
+          <set_value name="$c" exact="$c + '\nPlayer ship: ' + $ship.knownname + ' (' + $ship.idcode + '), model ' + @$ship.macro.name + '. Hull ' + $ship.hullpercentage + '%, shields ' + $ship.shieldpercentage + '%. Crew aboard: ' + $ship.people.count" />
+          <do_if value="$ship.pilot and $ship.pilot != player.entity">
+            <set_value name="$c" exact="$c + '. Pilot: ' + $ship.pilot.knownname" />
+          </do_if>
+          <do_else>
+            <set_value name="$c" exact="$c + '. The player is flying it'" />
+          </do_else>
+          <do_if value="@$ship.dock">
+            <set_value name="$c" exact="$c + '. Docked at ' + @$ship.dock.container.knownname + ' (SAFE: while docked we are in no danger; enemies outside are not a threat now)'" />
+          </do_if>
+          <!-- cargo -->
+          <set_value name="$wares" exact="$ship.cargo.list" />
+          <do_if value="$wares.count gt 0">
+            <set_value name="$t" exact="''" />
+            <do_all exact="[$wares.count, 8].min" counter="$i">
+              <set_value name="$t" exact="$t + (if $i gt 1 then ', ' else '') + $wares.{$i}.name + ' x' + $ship.cargo.{$wares.{$i}}.count" />
+            </do_all>
+            <set_value name="$c" exact="$c + '\nCargo: ' + $t" />
+          </do_if>
+          <do_else>
+            <set_value name="$c" exact="$c + '\nCargo: empty'" />
+          </do_else>
+        </do_if>
+        <do_else>
+          <set_value name="$c" exact="$c + '\nThe player is on foot' + (if @player.container then ', inside ' + player.container.knownname + ' (SAFE inside the station; whatever happens outside is not a threat now)' else '')" />
+        </do_else>
+
+        <!-- selected target -->
+        <set_value name="$tg" exact="player.target" />
+        <do_if value="$tg and $tg.exists">
+          <set_value name="$c" exact="$c + '\nSelected target: ' + @$tg.knownname + ' (' + @$tg.owner.knownname + ')'" />
+          <do_if value="@$tg.hasrelation.enemy.{faction.player}">
+            <set_value name="$c" exact="$c + ', HOSTILE'" />
+          </do_if>
+          <do_if value="@$tg.maxhull">
+            <set_value name="$c" exact="$c + ', hull ' + $tg.hullpercentage + '%'" />
+          </do_if>
+          <do_if value="$ship">
+            <set_value name="$c" exact="$c + ', at ' + $tg.distanceto.{$ship} + ' m'" />
+          </do_if>
+        </do_if>
+
+        <!-- enemies nearby -->
+        <do_if value="$ship and player.sector and not @$ship.dock">
+          <find_ship name="$en" space="player.sector" class="[class.ship_s, class.ship_m, class.ship_l, class.ship_xl]" multiple="true" sortbydistanceto="$ship">
+            <match_relation_to object="player.entity" relation="enemy" comparison="le" />
+            <match_distance object="$ship" max="15km" />
+          </find_ship>
+          <do_if value="$en.count gt 0">
+            <set_value name="$t" exact="''" />
+            <do_all exact="[$en.count, 5].min" counter="$i">
+              <set_value name="$t" exact="$t + (if $i gt 1 then '; ' else '') + $en.{$i}.knownname + ' (' + @$en.{$i}.owner.knownname + ', at ' + $en.{$i}.distanceto.{$ship} + ' m)'" />
+            </do_all>
+            <set_value name="$c" exact="$c + '\nENEMIES within 15 km: ' + $en.count + ': ' + $t" />
+          </do_if>
+          <do_else>
+            <set_value name="$c" exact="$c + '\nNo enemies within 15 km'" />
+          </do_else>
+        </do_if>
+
+        <!-- crew: of the ship you are on (or your last ship if you are on foot outside it).
+             It goes to the Lua apart, one person per line: seed|name|post|race|female|skill|voice page|kind|piloting/management/morale/engineering/boarding (0-15)|index|post (pilot/service/marine/other) -->
+        <set_value name="$cs" exact="player.occupiedship" />
+        <do_if value="$cs and $cs.isclass.spacesuit">
+          <set_value name="$cs" exact="null" />
+        </do_if>
+        <do_if value="not $cs and @player.container.isclass.ship and @player.container.owner == faction.player">
+          <set_value name="$cs" exact="player.container" />
+        </do_if>
+        <do_if value="not $cs and @md.BettyAI.Events.$LastShip.exists">
+          <set_value name="$cs" exact="md.BettyAI.Events.$LastShip" />
+        </do_if>
+        <do_if value="$cs">
+          <set_value name="md.BettyAI.Events.$LastShip" exact="$cs" />
+        </do_if>
+        <set_value name="$k" exact="''" />
+        <do_if value="$cs">
+          <set_value name="$k" exact="'SHIP|' + $cs.knownname + '|' + (if player.occupiedship == $cs or player.container == $cs then 1 else 0)" />
+          <set_value name="$pl" exact="$cs.pilot" />
+          <do_if value="$pl and $pl != player.entity">
+            <set_value name="$k" exact="$k + '\n' + $pl.seed + '|' + $pl.knownname + '|' + @$pl.typename + '|' + @$pl.race.name + '|' + (if $pl.isfemale then 1 else 0) + '|' + @$pl.combinedskill + '|' + @$pl.page + '|pilot' + '|' + @$pl.skill.piloting + '/' + @$pl.skill.management + '/' + @$pl.skill.morale + '/' + @$pl.skill.engineering + '/' + @$pl.skill.boarding + '|0|pilot'" />
+          </do_if>
+          <set_value name="$pp" exact="$cs.people.list" />
+          <do_all exact="[$pp.count, 30].min" counter="$i">
+            <set_value name="$k" exact="$k + '\n' + $cs.people.{$pp.{$i}}.seed + '|' + $cs.people.{$pp.{$i}}.name + '|' + @$cs.people.{$pp.{$i}}.role.name + '|' + @$cs.people.{$pp.{$i}}.race.name + '|' + (if $cs.people.{$pp.{$i}}.isfemale then 1 else 0) + '|' + @$cs.people.{$pp.{$i}}.combinedskill + '|' + @$cs.people.{$pp.{$i}}.page + '|crew' + '|' + @$cs.people.{$pp.{$i}}.skill.piloting + '/' + @$cs.people.{$pp.{$i}}.skill.management + '/' + @$cs.people.{$pp.{$i}}.skill.morale + '/' + @$cs.people.{$pp.{$i}}.skill.engineering + '/' + @$cs.people.{$pp.{$i}}.skill.boarding + '|' + $i + '|' + (if $cs.people.{$pp.{$i}}.role == entityrole.marine then 'marine' else (if $cs.people.{$pp.{$i}}.role == entityrole.service then 'service' else 'other'))" />
+          </do_all>
+        </do_if>
+        <raise_lua_event name="'betty_ai.crew'" param="$k" />
+
+        <!-- fleet and property -->
+        <find_ship name="$fleet" space="player.galaxy" owner="faction.player" class="[class.ship_s, class.ship_m, class.ship_l, class.ship_xl]" multiple="true" />
+        <find_station name="$stations" space="player.galaxy" owner="faction.player" multiple="true" />
+        <set_value name="$c" exact="$c + '\nPlayer fleet: ' + $fleet.count + ' ships, ' + $stations.count + ' stations'" />
+        <do_if value="$fleet.count gt 1">
+          <set_value name="$t" exact="''" />
+          <set_value name="$n" exact="0" />
+          <do_all exact="$fleet.count" counter="$i">
+            <do_if value="$fleet.{$i} != $ship and $n lt 6">
+              <set_value name="$n" exact="$n + 1" />
+              <set_value name="$t" exact="$t + (if $n gt 1 then '; ' else '') + $fleet.{$i}.knownname + ' in ' + @$fleet.{$i}.sector.knownname" />
+            </do_if>
+          </do_all>
+          <set_value name="$c" exact="$c + ' (' + $t + (if $fleet.count gt 7 then '...' else '') + ')'" />
+        </do_if>
+
+        <raise_lua_event name="'betty_ai.context'" param="$c" />
+      </actions>
+    </cue>
+
+    <!-- ================= Events ================= -->
+    <cue name="Events">
+      <actions>
+        <set_value name="$NextHit" exact="0s" />
+        <set_value name="$NextMissile" exact="0s" />
+        <set_value name="$NextOwnedAttack" exact="0s" />
+        <set_value name="$NextDiscover" exact="0s" />
+        <set_value name="$Seen" exact="[]" />
+      </actions>
+      <cues>
+        <!-- URGENT: you are being shot at -->
+        <cue name="ShipHit" instantiate="true">
+          <conditions>
+            <event_player_ship_hit />
+            <check_value value="player.age ge md.BettyAI.Events.$NextHit" />
+          </conditions>
+          <actions>
+            <set_value name="md.BettyAI.Events.$NextHit" exact="player.age + 30s" />
+            <set_value name="$a" exact="event.param2" />
+            <raise_lua_event name="'betty_ai.event'" param="'attacked|3|We are under fire' + (if @$a.knownname then ': ' + $a.knownname + ' (' + @$a.owner.knownname + ')' else '') + '. Hull ' + @player.occupiedship.hullpercentage + '%, shields ' + @player.occupiedship.shieldpercentage + '%'" />
+          </actions>
+        </cue>
+
+        <!-- URGENT: missile -->
+        <cue name="Missile" instantiate="true">
+          <conditions>
+            <event_player_incoming_missile />
+            <check_value value="player.age ge md.BettyAI.Events.$NextMissile" />
+          </conditions>
+          <actions>
+            <set_value name="md.BettyAI.Events.$NextMissile" exact="player.age + 20s" />
+            <raise_lua_event name="'betty_ai.event'" param="'missile|3|Incoming missile' + (if @event.param3.knownname then ', launched by ' + event.param3.knownname else '')" />
+          </actions>
+        </cue>
+
+        <!-- URGENT: the hull of the player's ship crosses 50% or 25% -->
+        <cue name="HullLow" instantiate="true">
+          <conditions>
+            <event_object_hull_damaged group="global.$PlayerContainerGroup" />
+            <check_value value="event.object.isclass.ship and event.object == player.occupiedship" />
+            <check_value value="(event.object.hullpercentage le 25 and (event.param2 + event.param3) gt event.object.maxhull * 25 / 100) or (event.object.hullpercentage le 50 and (event.param2 + event.param3) gt event.object.maxhull * 50 / 100)" />
+          </conditions>
+          <actions>
+            <raise_lua_event name="'betty_ai.event'" param="'hull|3|Our ship hull is down to ' + event.object.hullpercentage + '%. Shields ' + event.object.shieldpercentage + '%'" />
+          </actions>
+        </cue>
+
+        <!-- URGENT: emergency eject -->
+        <cue name="Ejected" instantiate="true">
+          <conditions>
+            <event_player_ejected />
+          </conditions>
+          <actions>
+            <raise_lua_event name="'betty_ai.event'" param="'ejected|3|The player was emergency-ejected from the ship and is floating in a spacesuit'" />
+          </actions>
+        </cue>
+
+        <!-- URGENT: new enemies nearby (looks around every 4 s) -->
+        <cue name="EnemyScan">
+          <delay exact="4s" />
+          <actions>
+            <set_value name="$ship" exact="player.occupiedship" />
+            <do_if value="$ship and player.sector and not $ship.isclass.spacesuit and not @$ship.dock">
+              <find_ship name="$en" space="player.sector" class="[class.ship_s, class.ship_m, class.ship_l, class.ship_xl]" multiple="true" sortbydistanceto="$ship">
+                <match_relation_to object="player.entity" relation="enemy" comparison="le" />
+                <match_distance object="$ship" max="8km" />
+              </find_ship>
+              <set_value name="$new" exact="[]" />
+              <do_all exact="$en.count" counter="$i">
+                <do_if value="not md.BettyAI.Events.$Seen.indexof.{$en.{$i}}">
+                  <append_to_list name="$new" exact="$en.{$i}" />
+                </do_if>
+              </do_all>
+              <set_value name="md.BettyAI.Events.$Seen" exact="$en" />
+              <do_if value="$new.count gt 0">
+                <set_value name="$t" exact="''" />
+                <do_all exact="[$new.count, 4].min" counter="$i">
+                  <set_value name="$t" exact="$t + (if $i gt 1 then '; ' else '') + $new.{$i}.knownname + ' (' + @$new.{$i}.owner.knownname + ', ' + @$new.{$i}.macro.name + ', at ' + $new.{$i}.distanceto.{$ship} + ' m)'" />
+                </do_all>
+                <raise_lua_event name="'betty_ai.event'" param="'enemies|3|' + $new.count + ' new enemy ship(s) within 8 km: ' + $t + '. Total enemies nearby: ' + $en.count" />
+              </do_if>
+            </do_if>
+            <do_else>
+              <set_value name="md.BettyAI.Events.$Seen" exact="[]" />
+            </do_else>
+            <reset_cue cue="this" />
+          </actions>
+        </cue>
+
+        <!-- IMPORTANT: you lose a ship or a station -->
+        <cue name="OwnedDestroyed" instantiate="true">
+          <conditions>
+            <event_player_owned_destroyed />
+            <check_value value="@event.param.isclass.{[class.ship_s, class.ship_m, class.ship_l, class.ship_xl, class.station]}" />
+          </conditions>
+          <actions>
+            <raise_lua_event name="'betty_ai.event'" param="'lost|2|We lost ' + @event.param.knownname + (if @event.param.sector then ' in ' + event.param.sector.knownname else '') + (if @event.param2.knownname then ', destroyed by ' + event.param2.knownname + ' (' + @event.param2.owner.knownname + ')' else '')" />
+          </actions>
+        </cue>
+
+        <!-- IMPORTANT: another property of yours is attacked -->
+        <cue name="OwnedAttacked" instantiate="true">
+          <conditions>
+            <event_player_owned_attacked />
+            <check_value value="player.age ge md.BettyAI.Events.$NextOwnedAttack" />
+            <check_value value="event.object != player.occupiedship and event.object.isclass.{[class.ship_m, class.ship_l, class.ship_xl, class.station]}" />
+          </conditions>
+          <actions>
+            <set_value name="md.BettyAI.Events.$NextOwnedAttack" exact="player.age + 120s" />
+            <raise_lua_event name="'betty_ai.event'" param="'owned_attacked|2|A player property is under attack: ' + event.object.knownname + (if @event.object.sector then ' in ' + event.object.sector.knownname else '') + (if @event.param.knownname then ', by ' + event.param.knownname + ' (' + @event.param.owner.knownname + ')' else '')" />
+          </actions>
+        </cue>
+
+        <!-- IMPORTANT: a relation with a faction changes -->
+        <cue name="Relation" instantiate="true">
+          <conditions>
+            <event_player_relation_changed />
+            <check_value value="@event.param.knownname" />
+          </conditions>
+          <actions>
+            <raise_lua_event name="'betty_ai.event'" param="'relation|2|Faction ' + event.param.knownname + ' changed its relation with the player (now ' + @event.param2.{1} + ', before ' + @event.param2.{2} + '; -1 = war, 1 = allies)'" />
+          </actions>
+        </cue>
+
+        <cue name="Licence" instantiate="true">
+          <conditions>
+            <check_any>
+              <event_player_licence_added />
+              <event_player_licence_lost />
+            </check_any>
+          </conditions>
+          <actions>
+            <raise_lua_event name="'betty_ai.event'" param="'licence|2|' + (if event.name == 'event_player_licence_added' then 'New licence obtained' else 'Licence lost') + ' with ' + @event.param.faction.knownname" />
+          </actions>
+        </cue>
+
+        <!-- NORMAL: you kill something -->
+        <cue name="Kill" instantiate="true">
+          <conditions>
+            <event_player_killed_object />
+            <check_value value="@event.param.isclass.{[class.ship_s, class.ship_m, class.ship_l, class.ship_xl, class.station]}" />
+          </conditions>
+          <actions>
+            <raise_lua_event name="'betty_ai.event'" param="'kill|1|The player destroyed ' + @event.param.knownname + ' (' + @event.param.owner.knownname + ')'" />
+          </actions>
+        </cue>
+
+        <!-- NORMAL: you change sector -->
+        <cue name="Sector" instantiate="true">
+          <conditions>
+            <event_object_changed_sector object="player.entity" />
+            <check_value value="event.param" />
+          </conditions>
+          <actions>
+            <raise_lua_event name="'betty_ai.event'" param="'sector|1|We arrived in sector ' + event.param.knownname + ' (owner: ' + @event.param.owner.knownname + ')' + (if @event.param2.knownname then ', coming from ' + event.param2.knownname else '')" />
+          </actions>
+        </cue>
+
+        <!-- NORMAL: docking / undocking -->
+        <cue name="Docked" instantiate="true">
+          <conditions>
+            <check_any>
+              <event_object_docked group="global.$PlayerContainerGroup" />
+              <event_object_undocked group="global.$PlayerContainerGroup" />
+            </check_any>
+            <check_value value="event.object == player.occupiedship" />
+          </conditions>
+          <actions>
+            <raise_lua_event name="'betty_ai.event'" param="(if event.name == 'event_object_docked' then 'docked|1|We docked at ' else 'undocked|1|We undocked from ') + (if @event.param.container then event.param.container.knownname else @event.param.knownname)" />
+          </actions>
+        </cue>
+
+        <!-- NORMAL: trade, money, building, research -->
+        <cue name="Trade" instantiate="true">
+          <conditions>
+            <event_player_trade_completed />
+          </conditions>
+          <actions>
+            <raise_lua_event name="'betty_ai.event'" param="'trade|1|Trade completed: ' + @event.param.ware.name + ' x' + @event.param.amount + '. Credits now: ' + (player.money).formatted.{'%.s %Cr'}" />
+          </actions>
+        </cue>
+
+        <cue name="BigMoney" instantiate="true">
+          <conditions>
+            <event_player_money_updated />
+            <check_value value="(event.param2 - event.param) ge 100000Cr or (event.param - event.param2) ge 100000Cr" />
+          </conditions>
+          <actions>
+            <raise_lua_event name="'betty_ai.event'" param="'money|1|Large change in money: from ' + (event.param).formatted.{'%.s %Cr'} + ' to ' + (event.param2).formatted.{'%.s %Cr'}" />
+          </actions>
+        </cue>
+
+        <cue name="Built" instantiate="true">
+          <conditions>
+            <check_any>
+              <event_player_built_ship />
+              <event_player_built_station />
+            </check_any>
+          </conditions>
+          <actions>
+            <raise_lua_event name="'betty_ai.event'" param="'built|1|Construction finished: ' + @event.param.knownname + (if @event.param.sector then ' in ' + event.param.sector.knownname else '')" />
+          </actions>
+        </cue>
+
+        <cue name="Research" instantiate="true">
+          <conditions>
+            <event_player_research_unlocked />
+          </conditions>
+          <actions>
+            <raise_lua_event name="'betty_ai.event'" param="'research|1|Research completed: ' + @event.param.name" />
+          </actions>
+        </cue>
+
+        <!-- NORMAL: exploration -->
+        <cue name="Discover" instantiate="true">
+          <conditions>
+            <event_player_discovered_object />
+            <check_value value="event.param.isclass.station" />
+            <check_value value="player.age ge md.BettyAI.Events.$NextDiscover" />
+          </conditions>
+          <actions>
+            <set_value name="md.BettyAI.Events.$NextDiscover" exact="player.age + 90s" />
+            <raise_lua_event name="'betty_ai.event'" param="'discover|1|Station discovered: ' + @event.param.knownname + ' (' + @event.param.owner.knownname + ')'" />
+          </actions>
+        </cue>
+
+        <cue name="Exploration" instantiate="true">
+          <conditions>
+            <check_any>
+              <event_player_opened_lockbox />
+              <event_player_unlocked_data_vault />
+              <event_player_entered_anomaly />
+              <event_player_owned_claimed_object />
+            </check_any>
+          </conditions>
+          <actions>
+            <set_value name="$what" exact="if event.name == 'event_player_opened_lockbox' then 'The player opened a lockbox' else if event.name == 'event_player_unlocked_data_vault' then 'The player unlocked a data vault' else if event.name == 'event_player_entered_anomaly' then 'We entered a spatial anomaly' else 'The player claimed an abandoned ship: ' + @event.param.knownname" />
+            <raise_lua_event name="'betty_ai.event'" param="'explore|1|' + $what" />
+          </actions>
+        </cue>
+
+        <cue name="Control" instantiate="true">
+          <conditions>
+            <event_player_started_control />
+            <check_value value="@event.param.isclass.ship" />
+          </conditions>
+          <actions>
+            <raise_lua_event name="'betty_ai.event'" param="'control|1|The player takes the controls of ' + @event.param.knownname + ' (' + @event.param.macro.name + ')'" />
+          </actions>
+        </cue>
+
+        <cue name="Alert" instantiate="true">
+          <conditions>
+            <event_player_alert />
+          </conditions>
+          <actions>
+            <raise_lua_event name="'betty_ai.event'" param="'alert|2|Player-defined alert at ' + @event.object.knownname + ': ' + @event.param" />
+          </actions>
+        </cue>
+      </cues>
+    </cue>
+
+    <!-- ================= Subtitles ================= -->
+    <!-- Betty says a sentence with a native subtitle: the Lua has already written the text in the carrier
+         line 90102/N (page without voice; the mod plays the audio) and here that line is only spoken. -->
+    <!-- Who says the next line: -1 = Betty (the computer), 0 = the pilot of your ship, N = crew member N.
+         For a crew member, a temporary person is created with their seed, model, name and voice, so that the game
+         shows their face on the comm monitor. -->
+    <cue name="Speaker" instantiate="true">
+      <conditions>
+        <event_ui_triggered screen="'betty_ai'" control="'speaker'" />
+      </conditions>
+      <actions>
+        <set_value name="md.BettyAI.Events.$Speaker" exact="null" />
+        <set_value name="$i" exact="event.param3" />
+        <set_value name="$cs" exact="@md.BettyAI.Events.$LastShip" />
+        <do_if value="$i ge 0 and $cs and $cs.exists">
+          <do_if value="$i == 0">
+            <do_if value="$cs.pilot and $cs.pilot != player.entity">
+              <set_value name="md.BettyAI.Events.$Speaker" exact="$cs.pilot" />
+            </do_if>
+          </do_if>
+          <do_elseif value="$i le $cs.people.list.count">
+            <set_value name="$t" exact="$cs.people.list.{$i}" />
+            <set_value name="$key" exact="'$s' + $cs.people.{$t}.seed" />
+            <do_if value="not md.BettyAI.Events.$Actors?">
+              <set_value name="md.BettyAI.Events.$Actors" exact="table[]" />
+            </do_if>
+            <do_if value="not @md.BettyAI.Events.$Actors.{$key}.isclass.npc">
+              <create_cue_actor cue="md.BettyAI.Events" name="$a" macro="$cs.people.{$t}.macro" seed="$cs.people.{$t}.seed">
+                <name name="$cs.people.{$t}.name" />
+                <owner exact="faction.player" />
+                <page exact="$cs.people.{$t}.page" />
+              </create_cue_actor>
+              <set_value name="md.BettyAI.Events.$Actors.{$key}" exact="$a" />
+              <debug_text text="'[BETTY_AI] comm: actor created for ' + $cs.people.{$t}.name + ' (' + $a + ')'" filter="error" />
+            </do_if>
+            <set_value name="md.BettyAI.Events.$Speaker" exact="@md.BettyAI.Events.$Actors.{$key}" />
+          </do_elseif>
+        </do_if>
+        <!-- face on the monitor: changes if someone else talks; Betty (no person) takes it off -->
+        <set_value name="$who" exact="md.BettyAI.Events.$Speaker" />
+        <do_if value="$who != @md.BettyAI.Events.$PortraitActor">
+          <do_if value="@md.BettyAI.Events.$PortraitID">
+            <stop_cutscene cutscene="md.BettyAI.Events.$PortraitID" />
+            <do_if value="not @$who.isclass.npc">
+              <play_sound sound="'comm_incoming_off'" type="ui" />
+            </do_if>
+          </do_if>
+          <set_value name="md.BettyAI.Events.$PortraitID" exact="null" />
+          <set_value name="md.BettyAI.Events.$PortraitActor" exact="null" />
+          <do_if value="@$who.isclass.npc">
+            <play_cutscene key="'ShowCharacter'" targetmonitor="true" caption="$who.knownname" result="md.BettyAI.Events.$PortraitID">
+              <param name="npcref" object="$who" />
+            </play_cutscene>
+            <set_value name="md.BettyAI.Events.$PortraitActor" exact="$who" />
+            <debug_text text="'[BETTY_AI] comm: face of ' + $who.knownname + ' on the monitor (' + md.BettyAI.Events.$PortraitID + ')'" filter="error" />
+          </do_if>
+        </do_if>
+      </actions>
+    </cue>
+
+    <cue name="PortraitOff" instantiate="true">
+      <conditions>
+        <event_ui_triggered screen="'betty_ai'" control="'portrait_off'" />
+      </conditions>
+      <actions>
+        <do_if value="@md.BettyAI.Events.$PortraitID">
+          <stop_cutscene cutscene="md.BettyAI.Events.$PortraitID" />
+          <play_sound sound="'comm_incoming_off'" type="ui" />
+        </do_if>
+        <set_value name="md.BettyAI.Events.$PortraitID" exact="null" />
+        <set_value name="md.BettyAI.Events.$PortraitActor" exact="null" />
+      </actions>
+    </cue>
+
+    <!-- game cutscenes (someone talks to you on the monitor, story scenes): Betty and the crew wait -->
+    <cue name="GameCutsceneOn" instantiate="true">
+      <conditions>
+        <event_cutscene_started />
+        <check_value value="event.param2 != @md.BettyAI.Events.$PortraitID" />
+      </conditions>
+      <actions>
+        <raise_lua_event name="'betty_ai.busy'" param="'on|' + event.param2 + '|' + (if event.param3 != 0 then 1 else 0) + '|' + event.param" />
+      </actions>
+    </cue>
+    <cue name="GameCutsceneOff" instantiate="true">
+      <conditions>
+        <event_cutscene_stopped />
+      </conditions>
+      <actions>
+        <do_if value="event.param2 == @md.BettyAI.Events.$PortraitID">
+          <set_value name="md.BettyAI.Events.$PortraitID" exact="null" />
+          <set_value name="md.BettyAI.Events.$PortraitActor" exact="null" />
+        </do_if>
+        <raise_lua_event name="'betty_ai.busy'" param="'off|' + event.param2" />
+      </actions>
+    </cue>
+
+    <!-- The game's characters also talk without a face on the monitor (most mission dialogues do). Twice a second:
+         3 = a story or mission dialogue is running, 2 = someone else is saying a line, 1 = a mission asks for no small talk.
+         The notice is repeated while it lasts, so the Lua is never left waiting if the end is lost. -->
+    <cue name="GameVoice">
+      <delay exact="500ms" />
+      <actions>
+        <set_value name="$level" exact="0" />
+        <set_value name="$why" exact="''" />
+        <!-- dialogues run by the game's own system -->
+        <set_value name="$cases" exact="@md.NPC_UseCases.UseCaseManager.$ActiveUseCases" />
+        <do_if value="@$cases.count">
+          <do_all exact="$cases.count" counter="$i">
+            <set_value name="$case" exact="$cases.{$i}" />
+            <set_value name="$group" exact="@$case.$ActiveActorGroup" />
+            <set_value name="$story" exact="if @$case.$UseCaseDef.$exclusive then true else false" />
+            <do_if value="@$group.count">
+              <do_for_each name="$npc" in="$group">
+                <do_if value="@$npc.isspeaking">
+                  <do_if value="$story">
+                    <set_value name="md.BettyAI.Events.$LastStoryVoice" exact="player.age" />
+                  </do_if>
+                  <do_elseif value="$level lt 2 and player.occupiedship and @$npc.object == player.occupiedship">
+                    <set_value name="$level" exact="2" />
+                    <set_value name="$why" exact="$npc.knownname" />
+                  </do_elseif>
+                </do_if>
+              </do_for_each>
+            </do_if>
+            <do_if value="$story">
+              <do_if value="@md.BettyAI.Events.$StoryCase != $case">
+                <set_value name="md.BettyAI.Events.$StoryCase" exact="$case" />
+                <set_value name="md.BettyAI.Events.$LastStoryVoice" exact="player.age" />
+                <!-- who takes part, to know which lines belong to the story -->
+                <set_value name="md.BettyAI.Events.$StoryActors" exact="[]" />
+                <do_if value="@$case.$ActorGroup.count">
+                  <do_for_each name="$npc" in="$case.$ActorGroup">
+                    <append_to_list name="md.BettyAI.Events.$StoryActors" exact="$npc" />
+                  </do_for_each>
+                </do_if>
+              </do_if>
+              <!-- pauses between lines count as dialogue; one that stays silent for long does not -->
+              <do_if value="player.age lt md.BettyAI.Events.$LastStoryVoice + 20s">
+                <set_value name="$level" exact="3" />
+                <set_value name="$why" exact="'dialogue'" />
+              </do_if>
+            </do_if>
+          </do_all>
+        </do_if>
+        <!-- mission characters who speak on their own (remembered by GameLineDone) -->
+        <do_if value="$level lt 3 and @md.BettyAI.Events.$Voices.count">
+          <do_all exact="md.BettyAI.Events.$Voices.count" counter="$i" reverse="true">
+            <set_value name="$npc" exact="md.BettyAI.Events.$Voices.{$i}" />
+            <do_if value="not @$npc.exists">
+              <remove_value name="md.BettyAI.Events.$Voices.{$i}" />
+            </do_if>
+            <do_elseif value="$npc.isspeaking and $npc != @md.BettyAI.Events.$PortraitActor">
+              <set_value name="$level" exact="3" />
+              <set_value name="$why" exact="$npc.knownname" />
+            </do_elseif>
+          </do_all>
+        </do_if>
+        <!-- the ship's computer with one of the game's lines (not ours) -->
+        <do_if value="$level lt 2 and player.computer.isspeaking and player.age gt (if @md.BettyAI.Events.$OwnUntil then md.BettyAI.Events.$OwnUntil else 0s)">
+          <set_value name="$level" exact="2" />
+          <set_value name="$why" exact="'computer'" />
+        </do_if>
+        <do_if value="$level == 0 and @md.$MissionDND.count">
+          <set_value name="$level" exact="1" />
+          <set_value name="$why" exact="'mission'" />
+        </do_if>
+        <do_if value="$level != 0 or @md.BettyAI.Events.$LastLevel">
+          <raise_lua_event name="'betty_ai.busy'" param="'talk|' + $level + '|0|' + $why" />
+        </do_if>
+        <set_value name="md.BettyAI.Events.$LastLevel" exact="$level" />
+        <reset_cue cue="this" />
+      </actions>
+    </cue>
+
+    <!-- someone finished a line: ours frees the computer; a mission character is remembered, their next line is noticed -->
+    <cue name="GameLineDone" instantiate="true">
+      <conditions>
+        <event_speak_finished />
+      </conditions>
+      <actions>
+        <do_if value="event.param == 90102 or event.param == 90104">
+          <do_if value="event.object == player.computer and event.param2 == @md.BettyAI.Events.$OwnLine">
+            <set_value name="md.BettyAI.Events.$OwnUntil" exact="0s" />
+          </do_if>
+        </do_if>
+        <do_elseif value="event.param3 != 2 and (@event.object.ismissionactor or @md.BettyAI.Events.$StoryActors.indexof.{event.object})">
+          <!-- what they said (text page and line, 2 = the player is a woman, 1 = heard aboard, who, gender and race), so that Betty and the crew can follow the mission -->
+          <raise_lua_event name="'betty_ai.said'" param="(if event.param then event.param else @event.object.page) + '|' + event.param2 + '|' + (if player.entity.isfemale then 2 else 0) + '|' + (if @md.BettyAI.Events.$LastShip and (player.occupiedship == md.BettyAI.Events.$LastShip or player.container == md.BettyAI.Events.$LastShip) then 1 else 0) + '|' + (if event.object == player.entity then 'The captain' else if event.object == player.computer then 'Betty' else event.object.knownname) + '|' + (if event.object == player.entity or event.object == player.computer then '' else (if event.object.isfemale then 'female ' else 'male ') + @event.object.race.name)" />
+          <do_if value="not md.BettyAI.Events.$Voices?">
+            <set_value name="md.BettyAI.Events.$Voices" exact="[]" />
+          </do_if>
+          <do_if value="event.object != player.computer and event.object != player.entity and not md.BettyAI.Events.$Voices.indexof.{event.object}">
+            <append_to_list name="md.BettyAI.Events.$Voices" exact="event.object" />
+            <do_if value="md.BettyAI.Events.$Voices.count gt 12">
+              <remove_value name="md.BettyAI.Events.$Voices.{1}" />
+            </do_if>
+          </do_if>
+          <raise_lua_event name="'betty_ai.busy'" param="'line|' + event.object.knownname" />
+        </do_elseif>
+      </actions>
+    </cue>
+
+
+    <!-- crew member with a face: line of page 90104 (silent audio + generic lip movement from the game) -->
+    <cue name="LipLine" instantiate="true">
+      <conditions>
+        <event_ui_triggered screen="'betty_ai'" control="'lipline'" />
+      </conditions>
+      <actions>
+        <do_if value="@md.BettyAI.Events.$Speaker.isclass.npc">
+          <speak actor="md.BettyAI.Events.$Speaker" priority="50" page="90104" line="event.param3" />
+        </do_if>
+        <do_else>
+          <set_value name="md.BettyAI.Events.$OwnLine" exact="event.param3" />
+          <set_value name="md.BettyAI.Events.$OwnUntil" exact="player.age + 30s" />
+          <speak actor="player.computer" priority="50" page="90104" line="event.param3" />
+        </do_else>
+      </actions>
+    </cue>
+
+    <cue name="Line" instantiate="true">
+      <conditions>
+        <event_ui_triggered screen="'betty_ai'" control="'line'" />
+      </conditions>
+      <actions>
+        <do_if value="@md.BettyAI.Events.$Speaker.isclass.npc">
+          <debug_text text="'[BETTY_AI] comm: speaking: ' + md.BettyAI.Events.$Speaker.knownname + ' (' + md.BettyAI.Events.$Speaker + ')'" filter="error" />
+          <speak actor="md.BettyAI.Events.$Speaker" priority="50" page="90102" line="event.param3" />
+        </do_if>
+        <do_else>
+          <set_value name="md.BettyAI.Events.$OwnLine" exact="event.param3" />
+          <set_value name="md.BettyAI.Events.$OwnUntil" exact="player.age + 30s" />
+          <speak actor="player.computer" priority="50" page="90102" line="event.param3" />
+        </do_else>
+      </actions>
+    </cue>
+  </cues>
+</mdscript>

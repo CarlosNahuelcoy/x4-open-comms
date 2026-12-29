@@ -1,0 +1,287 @@
+# language: Español (Latinoamérica)
+# Open Comms - traducción al español latinoamericano.
+# Cada par: la línea "en:" es el texto original en inglés y la línea "es:" su traducción.
+# %s marca dónde van nombres y números: debe quedar el mismo número de %s.
+# Si una frase falta aquí, se muestra en inglés.
+
+# --- Player2
+en: Player2 did not answer (HTTP %s). Check your internet connection.
+es: Player2 no respondió (HTTP %s). Revisa tu conexión a internet.
+en: I opened your browser to connect Betty to Player2
+es: Abrí tu navegador para conectar a Betty con Player2
+en: Open %s in your browser
+es: Abre %s en tu navegador
+en: : sign in and approve
+es: : inicia sesión y aprueba
+en:  (code %s)
+es:  (código %s)
+en: . You only need to do this once.
+es: . Solo hace falta hacerlo una vez.
+en: The Player2 code expired. Write to me again to retry.
+es: El código de Player2 expiró. Escríbeme de nuevo para volver a intentarlo.
+en: Connected to Player2. You no longer need the app open.
+es: Conectada a Player2. Ya no necesitas tener la app abierta.
+en: Access denied by Player2.
+es: Player2 negó el acceso.
+en: No answer from Player2 (HTTP %s).
+es: Sin respuesta de Player2 (HTTP %s).
+en: I could not connect to Player2. Check your connection and write again.
+es: No pude conectarme a Player2. Revisa tu conexión y vuelve a escribir.
+
+# --- Órdenes a la nave
+en: %s was already on
+es: %s ya estaba activado
+en: %s on
+es: %s activado
+en: %s was not on
+es: %s no estaba activado
+en: %s off
+es: %s desactivado
+en: autopilot already on
+es: el piloto automático ya está activado
+en: no destination for the autopilot (set a mission or a target)
+es: no hay destino para el piloto automático (fija una misión o un objetivo)
+en: autopilot on
+es: piloto automático activado
+en: autopilot was not on
+es: el piloto automático no estaba activado
+en: autopilot off
+es: piloto automático desactivado
+en: travel mode is not available right now
+es: ahora no se puede usar el modo viaje
+en: travel mode
+es: modo viaje
+en: scan mode
+es: modo escáner
+en: a long-range scan is not possible right now
+es: ahora no se puede hacer un escaneo de largo alcance
+en: long-range scan
+es: escáner de largo alcance
+en: the ship has no SETA
+es: la nave no tiene SETA
+en: SETA cannot be used right now (enemies nearby or in combat?)
+es: ahora no se puede activar SETA (¿enemigos cerca o en combate?)
+en: we are already docked
+es: ya estamos atracados
+en: could not request docking (target a station first)
+es: no se pudo pedir el atraque (primero selecciona una estación como objetivo)
+en: docking requested
+es: atraque solicitado
+en: we are not docked
+es: no estamos atracados
+en: cannot undock right now (%s)
+es: ahora no se puede desatracar (%s)
+en: undocking
+es: desatracando
+en: flight assist on
+es: asistencia de vuelo activada
+en: flight assist off
+es: asistencia de vuelo desactivada
+en: Done: %s
+es: Listo: %s
+en: Could not do it: %s
+es: No pude: %s
+
+# --- Chat y tripulación
+en: You
+es: Tú
+en: There is no crew aboard to chat.
+es: No hay tripulantes a bordo para conversar.
+en: Your crew is on %s: you cannot hear them chat from here. You can still talk to each of them by name.
+es: Tu tripulación está en %s: desde aquí no los oyes conversar. Igual puedes hablarle a cada uno por su nombre.
+en: your ship
+es: tu nave
+en: There is no %s aboard %s.
+es: No hay ningún %s a bordo de %s.
+en: pilot
+es: piloto
+en: service crewman
+es: tripulante de servicio
+en: marine
+es: marine
+en: aboard %s
+es: a bordo de %s
+en: away from %s
+es: lejos de %s
+en: Type and press Enter.  Betty | marine | crewman | pilot | crew | a name
+es: Escribe y presiona Enter.  Betty | marine | tripulante | piloto | tripulación | un nombre
+en: (no messages yet)
+es: (todavía no hay mensajes)
+en: Message for Open Comms
+es: Mensaje para Open Comms
+
+# --- Ajustes
+en: Settings
+es: Ajustes
+en: Automatic
+es: Automático
+en: Never
+es: Nunca
+en: About every %s min
+es: Cada %s min aprox.
+en: No key
+es: Sin tecla
+en: Game language
+es: Idioma del juego
+en: Language
+es: Idioma
+en: Same as the menus
+es: Igual que los menús
+en: Menus: this window
+es: Menús: esta ventana
+en: Voice: what they say
+es: Voz: lo que dicen
+en: English uses Betty's original voice.
+es: En inglés se usa la voz original de Betty.
+en: Text: subtitles and chat
+es: Texto: subtítulos y chat
+en: Betty
+es: Betty
+en: Reacts to what happens
+es: Reacciona a lo que pasa
+en: How much she comments
+es: Cuánto comenta
+en: Only important things
+es: Solo lo importante
+en: Normal
+es: Normal
+en: A lot
+es: Mucho
+en: Talks on her own
+es: Habla por su cuenta
+en: Personality notes
+es: Notas de personalidad
+en: Optional. For example: more sarcastic, calls me Boss.
+es: Opcional. Por ejemplo: más sarcástica, que me diga Jefe.
+en: Crew
+es: Tripulación
+en: Crew chats among themselves
+es: La tripulación conversa entre sí
+en: Max answers when you ask several
+es: Respuestas máximas al hablarle a varios
+en: Show their face on the monitor
+es: Mostrar su cara en el monitor
+en: Move their lips (generic)
+es: Mover los labios (genérico)
+en: Voice
+es: Voz
+en: Voice engine
+es: Motor de voz
+en: Pocket TTS (local, original voices)
+es: Pocket TTS (local, voces originales)
+en: No voice (subtitles only)
+es: Sin voz (solo subtítulos)
+en: Pocket TTS Python
+es: Python de Pocket TTS
+en: Window and chat
+es: Ventana y chat
+en: Key for this window
+es: Tecla de esta ventana
+en: Also copy lines to the game chat
+es: Copiar también al chat del juego
+en: Conversations forgotten: Betty and %s crew members start fresh.
+es: Conversaciones olvidadas: Betty y %s tripulantes empiezan de cero.
+en: Player2: %s
+es: Player2: %s
+en: connected
+es: conectado
+en: not connected
+es: sin conectar
+en: * applies after reloading the game or save
+es: * se aplica al volver a cargar el juego o la partida
+en: Forget all conversations
+es: Olvidar todas las conversaciones
+en: Back to chat
+es: Volver al chat
+en: Ship (Betty)
+es: Nave (Betty)
+en: Betty, the ship's AI
+es: Betty, la IA de la nave
+en: Everyone aboard
+es: Todos a bordo
+en: The whole crew hears you and several answer
+es: Toda la tripulación te oye y contestan varios
+en: All marines
+es: Todos los marines
+en: All service crew
+es: Todo el servicio
+en: All pilots
+es: Todos los pilotos
+en: The ship's AI. You can also start with a name or a post: "marine, ..."
+es: La IA de la nave. También puedes empezar con un nombre o un puesto: "marine, ..."
+en: Several answer. Start with a name to ask just one of them in front of the rest
+es: Contestan varios. Empieza con un nombre para preguntarle solo a uno delante del resto
+en: Several answer, the most skilled first
+es: Contestan varios, primero el más hábil
+en: Not aboard right now
+es: Ahora no está a bordo
+en: %s is not aboard right now.
+es: %s no está a bordo ahora.
+en: %s is answering...
+es: %s está respondiendo...
+en: The crew
+es: La tripulación
+en: Write to %s...
+es: Escribe a %s...
+en: Let them chat
+es: Que charlen
+en: The crew talks among themselves and you listen
+es: La tripulación conversa entre sí y tú escuchas
+en: They are still answering. Try again in a moment.
+es: Todavía están respondiendo. Prueba de nuevo en un momento.
+en: When the window opens, talk to
+es: Al abrir la ventana, hablar con
+en: The ship (Betty)
+es: La nave (Betty)
+en: The last conversation
+es: La última conversación
+en: No voice engine found (Pocket TTS or OmniVoice). Run the mod's installer, or choose another voice in the settings.
+es: No encontré ningún motor de voz (Pocket TTS u OmniVoice). Ejecuta el instalador del mod o elige otra voz en los ajustes.
+en: Pocket TTS cannot clone the game's voices yet, so it uses its own. The installer explains how to enable cloning.
+es: Pocket TTS todavía no puede clonar las voces del juego, así que usa las suyas. El instalador explica cómo activar la clonación.
+en: Voices
+es: Voces
+en: The game's own voices, cloned
+es: Las del juego, clonadas
+en: OpenAI or compatible
+es: OpenAI o compatible
+en: Pocket and OmniVoice are free and run on your computer. Online voices use your own account and may cost money.
+es: Pocket y OmniVoice son gratis y funcionan en tu PC. Las voces en línea usan tu propia cuenta y pueden costar dinero.
+en: Clone them with
+es: Clonarlas con
+en: Pocket TTS (recommended)
+es: Pocket TTS (recomendado)
+en: OmniVoice (powerful NVIDIA card)
+es: OmniVoice (NVIDIA potente)
+en: Voice of each character...
+es: Voz de cada personaje...
+en: ElevenLabs key
+es: Clave de ElevenLabs
+en: OpenAI (or compatible) key
+es: Clave de OpenAI (o compatible)
+en: Compatible service address
+es: Dirección del servicio compatible
+en: Its voice model
+es: Su modelo de voz
+en: Its voices
+es: Sus voces
+en: default, or a list such as: nova:f, onyx:m
+es: default, o una lista como: nova:f, onyx:m
+en: (saved; write - to delete it)
+es: (guardada; escribe - para borrarla)
+en: (none)
+es: (ninguna)
+en: Back
+es: Volver
+en: Listen
+es: Escuchar
+en: Original, from the game
+es: Original, del juego
+en: Automatic gives everyone a different voice. To see more voices here, connect Player2 or save a key in the settings.
+es: Automático le da a cada uno una voz distinta. Para ver más voces aquí, conecta Player2 o guarda una clave en los ajustes.
+en: This is how I sound, Captain.
+es: Así sueno yo, capitán.
+en: This is how I sound, Commander.
+es: Así sueno yo, comandante.
+en: That voice did not work: %s
+es: Esa voz no funcionó: %s

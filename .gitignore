@@ -1,0 +1,16 @@
+bin/
+obj/
+payload.zip
+*.dll
+*.obj
+*.lib
+*.exp
+*.zip
+__pycache__/
+# made from the game's files: never to be shared
+subst_01.*
+betty_ai/libraries/
+# keys
+player2_id.txt
+player2_session.txt
+api_keys.txt
