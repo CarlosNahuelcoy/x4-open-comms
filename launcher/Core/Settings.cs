@@ -91,10 +91,11 @@ namespace OpenComms
 
         // ---- the player's own keys: only their file, never the report
         static string KeyFile => Paths.InData("api_keys.txt");
+        public static IEnumerable<string> Keys => Paths.ReadPairs(KeyFile).Values;
         public static string Key(string service) => Paths.ReadPairs(KeyFile).TryGetValue(service, out var k) ? k : "";
         public static void SetKey(string service, string key)
         {
-            var d = Paths.ReadPairs(KeyFile); key = Regex.Replace(key, @"\s+", "");
+            var d = Paths.Pairs(Paths.ReadToChange(KeyFile)); key = Regex.Replace(key, @"\s+", "");
             if (key == "") d.Remove(service); else d[service] = key;
             Paths.WriteText(KeyFile, string.Concat(d.Select(p => p.Key + " = " + p.Value + "\n")));
         }

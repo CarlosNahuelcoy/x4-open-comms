@@ -64,6 +64,8 @@ namespace OpenComms
 
         public static string Find(string engine)
         {
+            var mine = Settings.Get(engine == "omnivoice" ? "omnivoice_python" : "python").Trim('"').Replace('/', '\\');   // what the player wrote wins, like in the game
+            if (Has(mine, engine)) return mine;
             if (Paths.ReadPairs(ListFile).TryGetValue(engine, out var saved) && Has(saved.Replace('/', '\\'), engine)) return saved.Replace('/', '\\');
             var user = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             var places = new List<string> { Paths.InData("pocket"), Paths.InData("omnivoice"), Path.Combine(Paths.Local, @"Programs\Python"), user, Paths.Local, Path.Combine(user, "Documents"),
@@ -183,12 +185,12 @@ namespace OpenComms
             return !string.IsNullOrEmpty(set) ? set : Directory.Exists(Path.Combine(m, "hub")) ? m : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), @".cache\huggingface");
         }
 
-        static async Task Pip(string python, string what, string arguments, Action<Step> step, CancellationToken stop)
+        static async Task Pip(string python, string what, string arguments, Action<Step> step, CancellationToken stop, bool old = false)
         {
             step(new Step(what));
             var tail = new Queue<string>();
             var current = "";
-            var psi = Python(python, "-m pip install --disable-pip-version-check --no-warn-script-location --no-input --timeout 30 --retries 10 --resume-retries 10 --progress-bar raw " + arguments);
+            var psi = Python(python, "-m pip install --disable-pip-version-check --no-warn-script-location --no-input --timeout 30 --retries 10 " + (old ? "--progress-bar off " : "--resume-retries 10 --progress-bar raw ") + arguments);
             using (var p = Process.Start(psi)) using (stop.Register(() => { try { p.Kill(); } catch (Exception) { } }))
             {
                 p.StandardInput.Close();
@@ -288,11 +290,17 @@ namespace OpenComms
         {
             var site = Path.Combine(Home(python), @"Lib\site-packages"); var ours = Paths.InData("pylibs");
             if (Directory.Exists(Path.Combine(site, "av")) || File.Exists(Path.Combine(site, "soundfile.py")) || Directory.Exists(Path.Combine(ours, "av"))) return;
-            await Pip(python, "PyAV", "--no-deps --target \"" + ours + "\" av==18.1.1", step, stop).ConfigureAwait(false);
+            // their pip may be years old: only what every one understands
+            try { await Pip(python, "PyAV", "--no-deps --target \"" + ours + "\" av==18.1.1", step, stop, true).ConfigureAwait(false); }
+            catch (Problem e)
+            {
+                throw new Problem(T("That Python has nothing to read the game's audio with, and it could not be added. Add the package \"av\" to it, or delete it and install the voice here. ", "Ese Python no tiene con qué leer el audio del juego y no se pudo agregar. Agrégale el paquete \"av\", o quítalo e instala la voz aquí. ") + e.Message);
+            }
         }
 
         public static void Delete(string python)
         {
+            if (Game.Running) throw new Problem(T("Close X4 first.", "Cierra X4 primero."));
             var o = Own(python);
             if (o == null) throw new Problem(T("This one was not installed by Open Comms: it is left alone.", "Este no lo instaló Open Comms: no lo toco."));
             Directory.Delete(o, true);

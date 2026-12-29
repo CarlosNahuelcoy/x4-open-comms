@@ -90,6 +90,8 @@ Start X4, load your game and talk to Betty with F11. **The first time takes a fe
 
 If a message says `DLL load failed`, your Windows lacks a Microsoft component: install https://aka.ms/vs/17/release/vc_redist.x64.exe and try again.
 
+If you already had Pocket or OmniVoice and the log says `too few usable lines`, it has nothing to read the game's audio with. Add it: `"<your python.exe>" -m pip install av`
+
 If the mod does not find your Pocket or OmniVoice, tell it where its `python.exe` is. Create or open `%LOCALAPPDATA%\BettyAI\settings.txt` with Notepad and add the line you need, with your own path:
 
 ```
@@ -103,7 +105,7 @@ Close X4, replace `extensions\betty_ai` with the new one and repeat step 2. Your
 
 ## Remove
 
-Delete `extensions\betty_ai`. To delete also conversations, settings, keys and the voices installed in step 5, delete `%LOCALAPPDATA%\BettyAI`.
+Delete `extensions\betty_ai`. To delete also conversations, settings, keys and the voices installed in step 5, delete `%LOCALAPPDATA%\BettyAI`. A voice installed by the launcher on another drive is in its `OpenCommsVoice` folder. With step 5 done by hand, the voice models are in `%USERPROFILE%\.cache\huggingface`, which other programs may share.
 
 ## In between: install.bat
 

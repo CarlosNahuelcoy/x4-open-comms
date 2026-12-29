@@ -107,8 +107,6 @@ local Betty = {
 	key = nil,
 	loginState = "idle",   -- idle | trying | ok | failed
 	pending = {},          -- request id -> callback(status, body)
-	history = {},
-	queue = {},            -- messages written before being connected
 	context = nil,
 	waitingContext = nil,
 	chatHooked = false,
@@ -137,9 +135,18 @@ function Session.update()
 end
 Betty.session = Session
 
+-- The game keeps the lines of its log in uidata.xml, cut at about 340 bytes. A cut in the middle of an accented letter
+-- makes that whole file unreadable, and the player loses the settings of every menu: so they go there short and in plain ASCII.
+local PLAIN = { ["á"] = "a", ["é"] = "e", ["í"] = "i", ["ó"] = "o", ["ú"] = "u", ["ü"] = "u", ["ñ"] = "n", ["Á"] = "A", ["É"] = "E", ["Í"] = "I", ["Ó"] = "O", ["Ú"] = "U", ["Ñ"] = "N",
+	["¿"] = "", ["¡"] = "", ["à"] = "a", ["â"] = "a", ["ã"] = "a", ["ä"] = "a", ["ç"] = "c", ["è"] = "e", ["ê"] = "e", ["ô"] = "o", ["õ"] = "o", ["ö"] = "o", ["ù"] = "u", ["ß"] = "ss" }
+function Betty.plain(msg)
+	msg = msg:gsub("[\194-\244][\128-\191]+", function(c) return PLAIN[c] or "?" end):gsub("[\128-\255]", "?"):gsub("%c", " ")
+	return #msg > 240 and msg:sub(1, 237) .. "..." or msg
+end
+
 local function log(msg)
 	msg = tostring(msg)
-	DebugError("[BETTY_AI] " .. msg)
+	DebugError(Betty.plain("[BETTY_AI] " .. msg))
 	Session.add(msg)
 end
 
@@ -310,13 +317,16 @@ end
 
 function Betty.update()
 	if not Betty.bridge then return end
-	for id, cb in pairs(Betty.pending) do
+	local done = {}   -- first collected, then answered: an answer may start new requests, and a table must not grow while it is walked
+	for id in pairs(Betty.pending) do
 		local status, body = Betty.bridge.poll(id)
-		if status then
-			Betty.pending[id] = nil
-			local ok, err = pcall(cb, status, body)
-			if not ok then log("error in response: " .. tostring(err)) end
-		end
+		if status then done[#done + 1] = { id = id, status = status, body = body } end
+	end
+	for _, r in ipairs(done) do
+		local cb = Betty.pending[r.id]
+		Betty.pending[r.id] = nil
+		local ok, err = pcall(cb, r.status, r.body)
+		if not ok then log("error in response: " .. tostring(err)) end
 	end
 end
 
@@ -367,15 +377,26 @@ local function readKey(status, body)
 	return ok and type(data) == "table" and (data.p2Key or data.p2_key) or nil
 end
 
+-- why there was no answer, in words
+function Betty.whyNot(status)
+	if status == 0 then return T("Player2 did not answer. Check your internet connection.") end
+	if status == 401 or status == 403 then return T("Player2 closed your session. Write again to connect.") end
+	if status == 402 then return T("Your Player2 account has run out of credits for now.") end
+	if status == 429 then return T("Player2 is getting too many messages from your account. Wait a moment.") end
+	return T("No answer from Player2 (HTTP %s).", tostring(status))
+end
+
 function Betty.forgetKey()
+	-- another one there: the launcher connected again meanwhile, and the next message will use it
+	if loadKey() == Betty.key then saveKey("") end
 	Betty.key = nil
-	saveKey("")
 	if Betty.loginState == "ok" then Betty.loginState = "idle" end
 end
 
 -- allowBrowser: true when the player wants to talk (the browser may open); false at start (silent)
 function Betty.login(onDone, allowBrowser)
 	if onDone then Betty.loginWaiters[#Betty.loginWaiters + 1] = onDone end
+	Betty.wantBrowser = allowBrowser or (Betty.loginState == "trying" and Betty.wantBrowser) or false   -- written while the silent attempt was still running
 	if Betty.loginState == "ok" then loginDone(true, "already connected") return end
 	if Betty.loginState == "trying" or Betty.loginState == "waiting" then return end
 	Betty.loginState = "trying"
@@ -384,7 +405,7 @@ function Betty.login(onDone, allowBrowser)
 		http("POST", CFG.localApi .. "/login/web/" .. CFG.clientId, "{}", false, function(status, body)
 			local key = readKey(status, body)
 			if key then succeed(key, "Player2 app") return end
-			if allowBrowser then Betty.startDevice() return end
+			if Betty.wantBrowser then Betty.startDevice() return end
 			log("no Player2 session yet (app not running); will ask when you talk to Betty")
 			loginDone(false)
 		end)
@@ -403,6 +424,7 @@ function Betty.login(onDone, allowBrowser)
 		end
 		-- no network or another failure: keep the key and try again when the player talks
 		log("could not check the Player2 session (HTTP " .. tostring(status) .. ")")
+		Betty.retryLogin = getElapsedTime() + 60
 		loginDone(false)
 	end)
 end
@@ -435,6 +457,11 @@ end
 
 -- called every frame: has the player approved it in the browser yet?
 function Betty.pollDevice()
+	-- there was no connection at the start: try again by itself, silently
+	if Betty.retryLogin and getElapsedTime() > Betty.retryLogin then
+		Betty.retryLogin = nil
+		if Betty.loginState == "idle" then Betty.login(nil, false) end
+	end
 	local dv = Betty.device
 	if not dv or Betty.loginState ~= "waiting" or dv.busy then return end
 	local now = getElapsedTime()
@@ -558,9 +585,11 @@ local DO = {
 		if C.IsAutoPilotActive() then return true, T("autopilot already on") end
 		if not C.ToggleAutoPilot(true) then return false, T("no destination for the autopilot (set a mission or a target)") end
 		C.ToggleAutoPilot(false)
+		Betty.autopilotCheck = getElapsedTime() + 6
 		return true, T("autopilot on")
 	end,
 	autopilot_off = function()
+		Betty.autopilotCheck = nil
 		if not C.IsAutoPilotActive() then return true, T("autopilot was not on") end
 		C.ToggleAutoPilot(false)
 		return true, T("autopilot off")
@@ -618,11 +647,29 @@ function Betty.runActions(list)
 	return failed
 end
 
+-- the game lets go of the autopilot when it is already there or the controls are touched: without this, Betty would go on believing it is on
+function Betty.watchAutopilot()
+	if not Betty.autopilotCheck or C.IsGamePaused() then return end
+	if C.IsAutoPilotActive() then
+		Betty.autopilotSeen = true
+		if getElapsedTime() > Betty.autopilotCheck then Betty.autopilotCheck, Betty.autopilotSeen = nil, nil end
+	elseif Betty.autopilotSeen or getElapsedTime() > Betty.autopilotCheck then
+		Betty.autopilotCheck, Betty.autopilotSeen = nil, nil
+		log("order autopilot_on: it switched itself off")
+		table.insert(Betty.recent, { t = getElapsedTime(), text = "The autopilot switched itself off right after engaging: we are already close to the destination, or the captain touched the controls. It is OFF" })
+		Betty.chatLine("Open Comms", T("The autopilot switched itself off: we may already be there, or the controls were touched."), "ship")
+	end
+end
+
 -- takes the "ACTIONS: ..." line out of the answer and returns the valid orders
 local function takeActions(reply)
 	local list = {}
-	local low = reply:lower()
-	local s1, e1 = low:find("actions%s*:%s*")
+	-- in capitals anywhere, or at the start of a line; "my actions: ..." inside a sentence is not an order
+	local s1, e1 = reply:find("ACTIONS%s*:%s*")
+	if not s1 then
+		local a, b = ("\n" .. reply:lower()):find("\n%s*%**actions%**%s*:%s*")
+		if a then s1, e1 = a, b - 1 end
+	end
 	if not s1 then return reply, list end
 	local tail = reply:sub(e1 + 1):match("^[^\n]*") or ""
 	for id in tail:lower():gmatch("[%a_]+") do
@@ -841,7 +888,7 @@ function Human.group(thread)
 end
 
 function Betty.ask(userText, onReply, who, thread)
-	local hist = who and who.history or Betty.history
+	local hist = who and who.history or Betty.crew.hist(Betty.crew.betty())
 	local messages = { { role = "system", content = who and who.prompt() or systemPrompt() } }
 	local sit = who and who.situation and who.situation() or nil
 	local ctx = sit and sit.context or Betty.context
@@ -857,13 +904,14 @@ function Betty.ask(userText, onReply, who, thread)
 	if story then extra[#extra + 1] = story end
 	local crew = Betty.crewSummary and Betty.crewSummary(sit ~= nil)
 	if crew then extra[#extra + 1] = crew end
-	if not who and Betty.scene and #Betty.scene.betty > 0 then
-		extra[#extra + 1] = "Conversations you recently had with the crew (you remember them): " .. table.concat(Betty.scene.betty, " || ")
+	if not who then
+		local scenes = Betty.crew.scenes(Betty.crew.betty())
+		if #scenes > 0 then extra[#extra + 1] = "Conversations you recently had with the crew (you remember them): " .. table.concat(scenes, " || ") end
 	end
 	if #extra > 0 then messages[#messages + 1] = { role = "system", content = table.concat(extra, "\n") } end
 	local ev = recentEvents(sit and sit.skipEvents)
 	if ev then messages[#messages + 1] = { role = "system", content = "Recent events (oldest first):\n" .. ev } end
-	for _, m in ipairs(hist) do messages[#messages + 1] = m end
+	for _, m in ipairs(hist) do messages[#messages + 1] = { role = m.role, content = m.content } end
 	local group = Human.group(who and who.thread or thread)
 	if group then messages[#messages + 1] = { role = "system", content = group } end
 	local direction = Human.direction(userText, who ~= nil)
@@ -882,17 +930,18 @@ function Betty.ask(userText, onReply, who, thread)
 			onReply(nil, status)
 			return
 		end
-		reply = reply:gsub("^.*</think>", ""):gsub("^%s+", ""):gsub("%s+$", "")
+		reply = Betty.validUtf8(reply):gsub("^.*</think>", ""):gsub("^%s+", ""):gsub("%s+$", "")
 		local clean, actions = takeActions(reply)
 		if who then actions = nil end   -- only Betty flies the ship
 		local voice, subs = clean, nil
 		if bilingual() then voice, subs = parseBilingual(clean) end
 		voice, subs = Human.clean(voice, subs)
 		-- remember what was really said: the model imitates its own earlier lines
-		hist[#hist + 1] = { role = "user", content = userText }
-		hist[#hist + 1] = { role = "assistant", content = subs and ("VOICE: " .. voice .. "\nSUBS: " .. subs) or voice }
+		if who then hist = who.reload() else hist = Betty.crew.hist(Betty.crew.betty()) end
+		hist[#hist + 1] = Betty.memory.stamp({ role = "user", content = userText })
+		hist[#hist + 1] = Betty.memory.stamp({ role = "assistant", content = subs and ("VOICE: " .. voice .. "\nSUBS: " .. subs) or voice })
 		while #hist > CFG.maxHistory do table.remove(hist, 1) end
-		if who and who.onHistory then pcall(who.onHistory) end
+		if who then pcall(who.onHistory) else Betty.crew.save(Betty.crew.betty()) end
 		if bilingual() and wrongLanguage(voice) then
 			log("voice came in " .. lang(subLang()).name .. ": translating to " .. lang(CFG.voice_language).name)
 			local original = voice
@@ -1060,6 +1109,7 @@ function Voice.start()
 	end
 	local cmd = '"' .. python .. '" -I "' .. dir .. 'voz/tts_engine.py"'
 	-- the engine survives loading a save or /reloadui: with a key, a running one is used again
+	Betty.bridge.stop("tts-" .. (engine == "pocket" and "omnivoice" or "pocket"))   -- the other one, if it was in use before
 	local id, reused = Betty.bridge.spawn(cmd, dir .. "voz", "tts-" .. engine)
 	if not id then log("voice: engine did not start: " .. tostring(reused)) return end
 	Voice.proc, Voice.state, Voice.engine = id, "starting", engine
@@ -1074,15 +1124,36 @@ function Voice.start()
 			log("voice: Pocket has no cloning model: using its catalogue voices")
 			Betty.chatLine("Open Comms", T("Pocket TTS cannot clone the game's voices yet, so it uses its own. The installer explains how to enable cloning."))
 		end
-		engineSend({ op = "voice_betty", id = "betty" }, function(r2)
-			if not r2.ok then Voice.state = "failed"; log("voice: could not clone the voice: " .. tostring(r2.error)) return end
-			-- a first line to warm up (the first one is always slow)
-			engineSend({ op = "say", id = "betty", text = "Systems online.", out = Voice.dir .. "warmup.wav" }, function(r3)
-				Voice.state = r3.ok and "ready" or "failed"
-				log(string.format("voice: %s ready in %.1f s", engine, getElapsedTime() - Voice.started))
-			end)
+	end)
+	-- right behind, without waiting for the answer: whatever Betty says meanwhile must find her voice made
+	engineSend({ op = "voice_betty", id = "betty" }, function(r2)
+		if not r2.ok then
+			if Voice.state ~= "failed" then log("voice: could not clone the voice: " .. tostring(r2.error)) end
+			Voice.state = "failed"
+			return
+		end
+		-- a first line to warm up (the first one is always slow)
+		engineSend({ op = "say", id = "betty", text = "Systems online.", out = Voice.dir .. "warmup.wav" }, function(r3)
+			Voice.state = r3.ok and "ready" or "failed"
+			log(string.format("voice: %s %s in %.1f s", engine, r3.ok and "ready" or "failed", getElapsedTime() - Voice.started))
 		end)
 	end)
+end
+
+-- the engine is no longer there: nobody waits for it, and its voices will have to be loaded again
+function Voice.forget(state)
+	local waiting = Voice.waiting
+	Voice.proc, Voice.waiting = nil, {}
+	for _, cb in pairs(waiting) do pcall(cb, { ok = false, error = "engine closed" }) end
+	Betty.crew.voices = {}
+	Voice.state = state
+end
+
+-- voices turned off in the settings: give the memory back
+function Voice.stop()
+	Betty.bridge.stop("tts-pocket"); Betty.bridge.stop("tts-omnivoice")
+	if Voice.proc then log("voice: engine closed, voices are off") end
+	Voice.forget("off")
 end
 
 function Voice.update()
@@ -1091,10 +1162,12 @@ function Voice.update()
 		local line, err = Betty.bridge.recv(Voice.proc)
 		if not line then
 			if err then
+				local worked = Voice.state == "ready"
 				log("voice: the engine closed")
-				Voice.proc, Voice.state = nil, "failed"
-				for tag, cb in pairs(Voice.waiting) do pcall(cb, { ok = false, error = "engine closed" }) end
-				Voice.waiting = {}
+				Voice.forget("failed")
+				-- it was working: the next thing they say starts it again, but not forever
+				Voice.closed = (Voice.closed or 0) + 1
+				if worked and Voice.closed <= 2 then Voice.state = "off" end
 			end
 			return
 		end
@@ -1380,7 +1453,8 @@ end
 -- at start and after connecting: have ready what is going to be used
 function Cloud.prepare()
 	local wanted = { [CFG.voice_engine] = true, [CFG.betty_voice:match("^%w+") or ""] = true }
-	if CFG.voice_engine ~= "none" and (wanted.native or CFG.betty_voice == "native") then Voice.start() end
+	if CFG.voice_engine ~= "none" and (wanted.native or CFG.betty_voice == "native") then Voice.start()
+	elseif CFG.voice_engine == "none" or Voice.state == "off" then Voice.stop() end   -- one from before only takes up memory
 	for _, service in ipairs(Cloud.order) do if wanted[service] then Cloud.list(service) end end
 end
 
@@ -1478,7 +1552,8 @@ function Betty.trimChat()
 end
 
 function Betty.chatLine(who, text, thread)
-	who, text = validUtf8(who), validUtf8(text)
+	-- (the game saves its chat too: no control characters, which its files cannot hold)
+	who, text = validUtf8(who), validUtf8(text):gsub("[%z\1-\8\11-\26\28-\31]", "")
 	if Betty.window then Betty.window.add(who, text, thread) end
 	local prefix = ((ColorText and ColorText["text_chat_message_server"]) or "") .. who .. ": \27X"
 	if __CORE_CHAT_WINDOW and __CORE_CHAT_WINDOW.announcements then
@@ -1667,6 +1742,7 @@ local function speaking() return Speech.playing ~= nil or #Speech.items > 0 end
 -- opts.queue = true: said after what is playing instead of cutting it
 function Betty.say(text, subsText, opts)
 	opts = opts or {}
+	text, subsText = validUtf8(text), subsText and validUtf8(subsText)
 	if opts.interrupt == false and speaking() then return false end
 	if opts.queue and #Speech.items > 12 then log("voice: queue full, dropped: " .. text:sub(1, 80)) return false end
 	if not opts.queue then Speech.stop() end
@@ -1743,8 +1819,9 @@ end
 -- Crew: everyone aboard is a character with a name, a post, a race, skills,
 -- a personality of their own (from their seed in the game), memory and the voice of their actor in the game
 ------------------------------------------------------------------------------------------
-local Crew = { list = {}, ship = nil, history = {}, voices = {} }
-local Scene = { busy = false, betty = {} }   -- conversations among the crew and Betty
+local Crew = { list = {}, ship = nil, history = {}, apart = {}, voices = {} }
+local Scene = { busy = false }   -- conversations among the crew and Betty
+local Story = { lines = {}, people = {}, past = {}, unread = 0, unsaved = 0 }   -- the mission as those aboard know it (see below)
 Betty.crew = Crew
 
 local TRAITS = {
@@ -1825,6 +1902,63 @@ function Betty.crewSummary(short)
 	return "Crew aboard " .. Crew.ship .. " (the player can talk to them by starting a message with their name, with their post such as 'marine' or 'tripulante' (the most skilled one answers; in plural several answer), or with 'tripulación' for everyone): " .. table.concat(t, "; ") .. "."
 end
 
+------------------------------------------------------------------------------------------
+-- Which memories belong to the save being played. Every time a save is loaded, a mark is added to a chain that travels
+-- inside the save ("mark:game time;mark:game time;..."), and each memory carries the mark and the game time it was made with.
+-- So a save remembers exactly what happened on the way to it: not what came after, nor what was played from an older save.
+------------------------------------------------------------------------------------------
+local Memory = { parts = { "history", "scenes", "chat" }, chain = {} }
+Betty.memory = Memory
+
+function Memory.now()
+	local ok, t = pcall(function() return tonumber(C.GetCurrentGameTime()) end)
+	return ok and t or 0
+end
+
+-- the MD script answers with the chain saved in this game
+function Betty.onMemory(_, saved)
+	if Memory.mark then return end
+	saved = tostring(saved or "")
+	local list = {}
+	for mark, from in saved:gmatch("(%w+):(%d+)") do list[#list + 1] = { mark = mark, from = tonumber(from) } end
+	local mark = {}
+	for i = 1, 6 do local n = math.random(36); mark[i] = ("0123456789abcdefghijklmnopqrstuvwxyz"):sub(n, n) end
+	Memory.mark = table.concat(mark)
+	local now = math.floor(Memory.now())
+	list[#list + 1] = { mark = Memory.mark, from = now }
+	Memory.game = list[1].mark
+	Memory.chain = {}
+	for i, c in ipairs(list) do Memory.chain[c.mark] = list[i + 1] and list[i + 1].from or math.huge end
+	AddUITriggeredEvent("betty_ai", "memory_add", Memory.mark .. ":" .. now .. ";")
+	log("memory: game " .. Memory.game .. ", " .. #list .. " sessions")
+	Crew.history, Crew.apart = {}, {}   -- whatever was read before knowing which game this is
+	Story.loaded, Story.past = nil, {}
+	if Betty.window and Betty.window.shown then Betty.window.dirty = true end
+end
+
+function Memory.stamp(e) e.k, e.t = Memory.mark, math.floor(Memory.now()); return e end
+-- memories without a mark come from versions that did not have them
+function Memory.valid(e)
+	if type(e) ~= "table" or not e.k then return true end
+	local till = Memory.chain[e.k]
+	return till ~= nil and (tonumber(e.t) or 0) <= till
+end
+function Memory.split(list)
+	if not Memory.mark then return list, {} end
+	local mine, apart = {}, {}
+	for _, e in ipairs(list) do local to = Memory.valid(e) and mine or apart; to[#to + 1] = e end
+	return mine, apart
+end
+
+-- asks for the chain once the game is running
+function Memory.update()
+	if Memory.mark or getElapsedTime() < (Memory.nextAsk or 0) then return end
+	Memory.nextAsk = getElapsedTime() + 3
+	local ok, menu = pcall(function() return C.IsStartmenu() end)
+	if ok and menu then return end
+	AddUITriggeredEvent("betty_ai", "memory_get", "")
+end
+
 local function crewFile(m)
 	local dir = Betty.bridge.datadir()
 	return dir and (dir .. "crew_" .. m.key .. ".json")
@@ -1839,8 +1973,18 @@ function Crew.data(m)
 			local ok, data = pcall(json.decode, text)
 			if ok and type(data) == "table" then
 				if data.history then d = data else d.history = data end
+			elseif text:find("%S") then
+				log("could not read " .. m.key .. "'s memory: kept as .bad")
+				Betty.bridge.writefile(f .. ".bad", text)
 			end
 		end
+		-- what belongs to a future or to another game this save knows nothing about is set aside, not lost
+		d.apart = nil
+		local apart = {}
+		for _, part in ipairs(Memory.parts) do
+			if type(d[part]) == "table" then d[part], apart[part] = Memory.split(d[part]) end
+		end
+		Crew.apart[m.key] = apart
 		Crew.history[m.key] = d
 	end
 	return Crew.history[m.key]
@@ -1849,7 +1993,24 @@ function Crew.hist(m) return Crew.data(m).history end
 function Crew.save(m)
 	local f = crewFile(m)
 	if not f then return end
-	Betty.bridge.writefile(f, json.encode(Crew.data(m)))
+	local d, out = Crew.data(m), {}
+	for k, v in pairs(d) do out[k] = v end
+	for part, list in pairs(Crew.apart[m.key] or {}) do
+		if #list > 0 then
+			local all = {}
+			for i = math.max(1, #list - 59), #list do all[#all + 1] = list[i] end
+			for _, x in ipairs(d[part] or {}) do all[#all + 1] = x end
+			out[part] = all
+		end
+	end
+	Betty.bridge.writefile(f, json.encode(out))
+end
+-- Betty remembers like the rest, one memory per game
+function Crew.betty() return { key = "betty" .. (Memory.game and ("-" .. Memory.game) or "") } end
+function Crew.scenes(m)
+	local out = {}
+	for _, s in ipairs(Crew.data(m).scenes or {}) do out[#out + 1] = type(s) == "table" and s.text or s end
+	return out
 end
 
 local RACES = {
@@ -1944,7 +2105,7 @@ local function crewPrompt(m)
 		(skillText(m) and (skillText(m) .. "\n") or "") ..
 		"All of that is background: it colours how you see things, but you do not recite it. Your goal, your habits, your family or your trade come up only when the talk leads there, " ..
 		"never twice in the same way, and you have no catchphrase.\n" ..
-		((d.scenes and #d.scenes > 0) and ("You remember these recent conversations aboard: " .. table.concat(d.scenes, " || ") .. "\n") or "") ..
+		((d.scenes and #d.scenes > 0) and ("You remember these recent conversations aboard: " .. table.concat(Crew.scenes(m), " || ") .. "\n") or "") ..
 		(Crew.aboard and "" or "Right now the captain is NOT aboard: you are talking over the comm link.\n") ..
 		"Betty is the ship's computer, not you: only she and the captain operate the ship's systems. You know what someone aboard would know: the situation and events below and what you are told; " ..
 		"you know nothing about the captain's money or fleet. You may make up small things about your own life that fit you, and you stay consistent with what you already said. Never invent game events, ships, enemies or repairs.\n" ..
@@ -1956,7 +2117,7 @@ function Crew.ask(m, text, onReply, note, thread)
 		Betty.ask(text, onReply, {
 			prompt = function() return crewPrompt(m) end,
 			note = note, thread = thread,
-			history = Crew.hist(m),
+			history = Crew.hist(m), reload = function() return Crew.hist(m) end,
 			situation = crewSituation,
 			onHistory = function() Crew.save(m) end,
 		})
@@ -2097,7 +2258,7 @@ function Crew.round(text, pool, who, thread)
 				Crew.say(m, voice, subs, i > 1, thread)
 				said[#said + 1] = m.first .. ': "' .. voice .. '"'
 			elseif i == 1 then
-				Betty.chatLine("Open Comms", T("No answer from Player2 (HTTP %s).", tostring(status)), thread)
+				Betty.chatLine("Open Comms", Betty.whyNot(status), thread)
 			end
 			nextOne(i + 1)
 		end, note, thread)
@@ -2107,32 +2268,26 @@ end
 
 ------------------------------------------------------------------------------------------
 -- The mission as those aboard know it: what its characters have said, the objective and a short memory of how it went.
--- The memory carries the game time, so that loading an older save does not bring back what has not happened yet.
+-- Marked like every other memory, so that loading an older save does not bring back what has not happened yet.
 ------------------------------------------------------------------------------------------
-local Story = { lines = {}, people = {}, past = {}, unread = 0, unsaved = 0 }
 Betty.story = Story
-
-local function gameTime()
-	local ok, t = pcall(function() return tonumber(C.GetCurrentGameTime()) end)
-	return ok and t or 0
-end
 
 local function storyFile()
 	local dir = Betty.bridge and Betty.bridge.datadir()
-	local ok, name = pcall(function() return ffi.string(C.GetPlayerName()) end)
-	return dir and (dir .. "story_" .. ((ok and name or "player"):gsub("[^%w]", function(c) return string.format("%02x", c:byte()) end)):sub(1, 60) .. ".json")
+	return dir and Memory.game and (dir .. "story_" .. Memory.game .. ".json")
 end
 
 function Story.load()
-	if Story.loaded or not Betty.bridge then return end
+	if Story.loaded or not Betty.bridge or not Memory.game then return end
 	Story.loaded = true
 	local f = storyFile()
 	local text = f and Betty.bridge.readfile(f)
 	local ok, data = pcall(json.decode, text or "")
-	local now = gameTime()
+	local good = {}
 	for _, p in ipairs(ok and type(data) == "table" and data or {}) do
-		if type(p) == "table" and type(p.t) == "number" and type(p.notes) == "string" and p.t <= now then Story.past[#Story.past + 1] = p end
+		if type(p) == "table" and type(p.notes) == "string" then good[#good + 1] = p end
 	end
+	Story.past, Story.apart = Memory.split(good)
 end
 
 function Story.notes() return Story.past[#Story.past] and Story.past[#Story.past].notes end
@@ -2218,7 +2373,7 @@ function Story.remember()
 		"Keep who each person is and what they want, what was agreed or found out, and what is pending. Drop greetings and what no longer matters. " ..
 		"Write in English, plain text, at most 170 words, names exactly as written. Use ONLY what is here: no guesses, nothing you know about the game's story.\n" ..
 		"Notes until now: " .. (Story.notes() or "(none)") .. "\n" .. (Betty.missionInfo() or "") .. "\nNew dialogue:\n" .. (transcript(#Story.lines - Story.unsaved + 1, false, 8000) or "")
-	local many, at = Story.unsaved, gameTime()
+	local many = Story.unsaved
 	Story.busy = true
 	http("POST", CFG.webApi .. "/chat/completions", json.encode({ messages = { { role = "user", content = ask } }, stream = false }), true, function(status, body)
 		Story.busy = false
@@ -2227,11 +2382,14 @@ function Story.remember()
 		local text = ok and type(data) == "table" and data.choices and data.choices[1] and data.choices[1].message and data.choices[1].message.content
 		if status ~= 200 or type(text) ~= "string" or not text:find("%S") then log("mission notes: HTTP " .. tostring(status)) return end
 		Story.unsaved = math.max(0, Story.unsaved - many)
-		table.insert(Story.past, { t = at, notes = (text:gsub("^.*</think>", ""):gsub("%s+", " "):sub(1, 1600)) })
+		table.insert(Story.past, Memory.stamp({ notes = (text:gsub("^.*</think>", ""):gsub("%s+", " "):sub(1, 1600)) }))
 		Story.past[#Story.past].notes = Betty.validUtf8(Story.past[#Story.past].notes)
 		while #Story.past > 12 do table.remove(Story.past, 1) end
 		local f = storyFile()
-		if f then Betty.bridge.writefile(f, json.encode(Story.past)) end
+		local all = {}
+		for i = math.max(1, #(Story.apart or {}) - 11), #(Story.apart or {}) do all[#all + 1] = Story.apart[i] end
+		for _, p in ipairs(Story.past) do all[#all + 1] = p end
+		if f then Betty.bridge.writefile(f, json.encode(all)) end
 		log("mission notes updated")
 	end)
 end
@@ -2325,6 +2483,18 @@ end
 
 local function nextChatter(now)
 	return now + CFG.chatter_minutes * 60 * (0.7 + math.random() * 0.6)
+end
+
+-- an answer that never came (or broke halfway) must not leave them silent for the rest of the game
+function React.unblock()
+	local now = getElapsedTime()
+	for _, x in ipairs({ React, Scene }) do
+		x.busySince = x.busy and (x.busySince or now) or nil
+		if x.busySince and now - x.busySince > 240 then
+			log("an answer never came: carrying on")
+			x.busy, x.busySince = false, nil
+		end
+	end
 end
 
 function React.update()
@@ -2427,13 +2597,17 @@ function Scene.calm()
 	return not (Betty.context and Betty.context:find("ENEMIES within"))
 end
 
-local function remember(list, text, most)
-	list[#list + 1] = text
-	while #list > most do table.remove(list, 1) end
+local function remember(m, text)
+	local d = Crew.data(m)
+	d.scenes = d.scenes or {}
+	d.scenes[#d.scenes + 1] = Memory.stamp({ text = text })
+	while #d.scenes > 3 do table.remove(d.scenes, 1) end
+	Crew.save(m)
 end
 
-function Scene.start(topic)
+function Scene.start(topic, asked)
 	if not Crew.aboard then return end
+	Scene.asked = asked
 	local pool = {}
 	for _, m in ipairs(Crew.list) do pool[#pool + 1] = m end
 	for i = #pool, 2, -1 do local j = math.random(i); pool[i], pool[j] = pool[j], pool[i] end
@@ -2445,7 +2619,7 @@ function Scene.start(topic)
 	local function ready(i)
 		if cast[i] then return Crew.profile(cast[i], function() ready(i + 1) end) end
 		withContext(function(fresh)
-			if not fresh then Scene.busy = false return end
+			if not fresh and not asked then Scene.busy = false return end
 			Scene.write(cast, withBetty, topic)
 		end)
 	end
@@ -2475,7 +2649,7 @@ function Scene.write(cast, withBetty, topic)
 		people[#people + 1] = "- Betty: the ship's computer AI (a voice, no body). Professional, efficient, dry subtle humour; she knows them well and has opinions, but she does not read out figures or status reports."
 	end
 	local last = {}
-	for _, m in ipairs(cast) do for _, sc in ipairs(Crew.data(m).scenes or {}) do last[#last + 1] = sc end end
+	for _, m in ipairs(cast) do for _, sc in ipairs(Crew.scenes(m)) do last[#last + 1] = sc end end
 	local sit = crewSituation()
 	local story = Betty.story.text(true)
 	if not topic and Betty.story.fresh() and math.random() < 0.6 then
@@ -2497,7 +2671,12 @@ function Scene.write(cast, withBetty, topic)
 		Scene.busy = false
 		local ok, data = pcall(json.decode, body)
 		local text = ok and type(data) == "table" and data.choices and data.choices[1] and data.choices[1].message and data.choices[1].message.content
-		if status ~= 200 or type(text) ~= "string" then log("scene: HTTP " .. tostring(status)) return end
+		if status ~= 200 or type(text) ~= "string" then
+			log("scene: HTTP " .. tostring(status))
+			Betty.window.wait("all")
+			if Scene.asked then Betty.chatLine("Open Comms", Betty.whyNot(status), "all") end
+			return
+		end
 		text = text:gsub("^.*</think>", "")
 		local lines = Scene.parse(text, cast, withBetty)
 		local pending = 0
@@ -2540,7 +2719,7 @@ function Scene.parse(text, cast, withBetty)
 end
 
 function Scene.play(lines, cast, withBetty)
-	if #lines == 0 then log("scene: reply not in the expected format") return end
+	if #lines == 0 then log("scene: reply not in the expected format") Betty.window.wait("all") return end
 	for _, l in ipairs(lines) do l.voice, l.subs = Betty.human.clean(l.voice, l.subs) end
 	-- sometimes the model repeats "Name:" inside the line or its translation
 	for _, l in ipairs(lines) do
@@ -2554,7 +2733,7 @@ function Scene.play(lines, cast, withBetty)
 	for i = #lines, 1, -1 do   -- Betty reading out percentages, again
 		if lines[i].who == "Betty" and lines[i].voice:find("%d%s*%%") and #lines > 2 then table.remove(lines, i) end
 	end
-	if speaking() then log("scene: dropped, someone is talking") return end
+	if speaking() then log("scene: dropped, someone is talking") Betty.window.wait("all") return end
 	local transcript = {}
 	for i, l in ipairs(lines) do
 		local name = l.who == "Betty" and "Betty" or l.who.name
@@ -2567,13 +2746,8 @@ function Scene.play(lines, cast, withBetty)
 	end
 	local t = table.concat(transcript, " ")
 	log("scene: " .. t:sub(1, 300))
-	for _, m in ipairs(cast) do
-		local d = Crew.data(m)
-		d.scenes = d.scenes or {}
-		remember(d.scenes, t, 3)
-		Crew.save(m)
-	end
-	if withBetty then remember(Scene.betty, t, 3) end
+	for _, m in ipairs(cast) do remember(m, t) end
+	if withBetty then remember(Crew.betty(), t) end
 	React.lastSpoke = getElapsedTime()
 end
 Betty.scene = Scene
@@ -2625,12 +2799,12 @@ function Betty.handlePlayerText(text, target)
 			if #Crew.list == 0 then Betty.chatLine("Open Comms", T("There is no crew aboard to chat."), thread) return end
 			if not Crew.aboard then Betty.chatLine("Open Comms", T("Your crew is on %s: you cannot hear them chat from here. You can still talk to each of them by name.", Crew.ship or T("your ship")), thread) return end
 			Betty.window.wait(thread, T("The crew"))
-			Scene.start(topic ~= "" and topic or nil)
+			Scene.start(topic ~= "" and topic or nil, true)
 		end)
 		return
 	end
 	local function noAnswer(status)
-		Betty.chatLine("Open Comms", T("No answer from Player2 (HTTP %s).", tostring(status)), thread)
+		Betty.chatLine("Open Comms", Betty.whyNot(status), thread)
 	end
 	local function go()
 		withContext(function()
@@ -2669,7 +2843,8 @@ function Betty.handlePlayerText(text, target)
 					React.lastSpoke = getElapsedTime()
 					if not failed then Betty.say(reply, subs, { thread = thread }) return end
 					-- she answered before knowing the order would fail ("autopilot engaged!"): that answer is dropped and she tells what happened
-					table.remove(Betty.history); table.remove(Betty.history)
+					local hist = Crew.hist(Crew.betty())
+					for i = #hist, 1, -1 do if hist[i].role == "user" and hist[i].content == text then table.remove(hist, i + 1); table.remove(hist, i) break end end
 					Betty.window.wait(thread, "Betty")
 					Betty.ask(text .. "\n(The ship's systems could not do it: " .. failed .. ". Tell the captain so in one or two short sentences, and what is missing if it is known. Do not say it is done, and give no more orders.)", function(reply2, _, subs2)
 						if reply2 then reply, subs = reply2, subs2 end
@@ -2798,7 +2973,7 @@ local function whoColor(who) return (who == T("You") and "\27W") or (who == "Bet
 -- Conversations: "ship" (Betty), "all", "post:<post>" and "crew:<key>". A person's conversation is saved with
 -- their profile, so it is still there next time.
 function Win.thread(id)
-	local key = id:match("^crew:(.+)$")
+	local key = id:match("^crew:(.+)$") or (id == "ship" and Crew.betty().key)
 	if key then
 		local d = Crew.data({ key = key })
 		d.chat = d.chat or {}
@@ -2813,7 +2988,7 @@ function Win.add(who, text, id)
 	local me = who == T("You")
 	id = id or (who == "Open Comms" and Win.target) or ((me or who == "Betty") and "ship") or "all"
 	local lines, key = Win.thread(id)
-	lines[#lines + 1] = { who = who, me = me or nil, text = text }
+	lines[#lines + 1] = Betty.memory.stamp({ who = who, me = me or nil, text = text })
 	while #lines > 60 do table.remove(lines, 1) end
 	if key then Crew.save({ key = key }) end
 	if not me then
@@ -2892,7 +3067,7 @@ end
 function Win.letThemChat()
 	if Scene.busy or Betty.loginState ~= "ok" then return end
 	Win.wait("all", T("The crew"))
-	withContext(function() if #Crew.list > 0 and Crew.aboard then Scene.start() end end)
+	withContext(function() if #Crew.list > 0 and Crew.aboard then Scene.start(nil, true) else Win.wait("all") end end)
 	Win.activate = true
 end
 
@@ -3136,22 +3311,24 @@ function Settings.set(key, value)
 	elseif type(old) == "boolean" then value = value and true or false end
 	if value == old then return end
 	CFG[key] = value
-	log("settings: " .. key .. " = " .. tostring(value))
+	log("settings: " .. key .. " = " .. ((key == "betty_personality" or key == "openai_url") and "(changed)" or tostring(value)))   -- what the player wrote stays out of the log
 	Settings.save()
 	Settings.apply(key)
 end
 
 -- forget what Betty and the crew remember of past conversations (profiles stay)
-function Settings.forget()
-	Betty.history = {}
+function Settings.forget() withContext(Settings.forgetNow) end   -- first, who is aboard
+function Settings.forgetNow()
 	Win.threads, Win.unread = {}, {}
-	if Scene then Scene.betty = {} end
-	local n = 0
-	for _, m in ipairs(Crew.list) do
+	local n = #Crew.list
+	local all = { Crew.betty() }
+	for _, m in ipairs(Crew.list) do all[#all + 1] = m end
+	for key in pairs(Crew.history) do if key ~= all[1].key then all[#all + 1] = { key = key } end end   -- those of other ships spoken to in this session
+	for _, m in ipairs(all) do
 		local d = Crew.data(m)
 		d.history, d.scenes, d.chat = {}, {}, {}
+		Crew.apart[m.key] = nil
 		Crew.save(m)
-		n = n + 1
 	end
 	log("settings: conversations forgotten (Betty and " .. n .. " crew)")
 	Betty.chatLine("Open Comms", T("Conversations forgotten: Betty and %s crew members start fresh.", n))
@@ -3398,21 +3575,27 @@ end
 ------------------------------------------------------------------------------------------
 -- Start
 ------------------------------------------------------------------------------------------
+local STEPS = {
+	{ "answers", function() Betty.update() end }, { "memory", function() Memory.update() end }, { "session", function() Session.update() end },
+	{ "settings", function() Settings.watch() end }, { "login", function() Betty.pollDevice() end }, { "voice", function() Voice.update() end },
+	{ "speech", function() Speech.update() end },
+	{ "chat", function() if not Betty.chatHooked then Betty.chatHooked = Betty.hookChat() end end },
+	{ "context", function()
+		if Betty.waitingContext and Betty.contextDeadline and getElapsedTime() > Betty.contextDeadline then Betty.onContext(nil, nil, true) end
+	end },
+	{ "autopilot", function() Betty.watchAutopilot() end }, { "story", function() Story.update() end },
+	{ "reactions", function() React.unblock(); React.update() end }, { "window", function() Win.update() end }, { "chat check", function() Betty.checkChat() end },
+}
+-- each part on its own: if one fails, the others go on, and the log is not flooded
+local failed = {}
 local function onUpdate()
-	Betty.update()
-	Session.update()
-	Settings.watch()
-	Betty.pollDevice()
-	Voice.update()
-	Speech.update()
-	if not Betty.chatHooked then Betty.chatHooked = Betty.hookChat() end
-	if Betty.waitingContext and Betty.contextDeadline and getElapsedTime() > Betty.contextDeadline then
-		Betty.onContext(nil, nil, true)
+	for _, s in ipairs(STEPS) do
+		local ok, err = pcall(s[2])
+		if not ok then
+			failed[s[1]] = (failed[s[1]] or 0) + 1
+			if failed[s[1]] <= 3 then log("error in " .. s[1] .. ": " .. tostring(err)) end
+		end
 	end
-	Story.update()
-	React.update()
-	Win.update()
-	Betty.checkChat()
 end
 
 -- config.txt and then settings.txt (the in-game settings screen): "key = value" lines, "#" comments
@@ -3509,6 +3692,7 @@ local function init()
 	RegisterEvent("betty_ai.crew", Betty.onCrew)
 	RegisterEvent("betty_ai.busy", Betty.onGameTalk)
 	RegisterEvent("betty_ai.said", Betty.onSaid)
+	RegisterEvent("betty_ai.memory", Betty.onMemory)
 	-- ventana propia
 	Win.vk = Betty.bridge.key and keyCode(CFG.chat_key)
 	if Win.vk then

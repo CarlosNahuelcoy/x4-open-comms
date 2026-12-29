@@ -55,11 +55,22 @@ namespace OpenComms
             catch (Exception) { return ""; }
         }
 
+        // to change a file: only a missing one counts as empty, or a moment's lock would wipe the rest of it
+        public static string ReadToChange(string file)
+        {
+            for (int i = 0; ; i++)
+                try { using (var f = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) using (var r = new StreamReader(f, Encoding.UTF8)) return r.ReadToEnd(); }
+                catch (FileNotFoundException) { return ""; }
+                catch (DirectoryNotFoundException) { return ""; }
+                catch (IOException) when (i < 20) { System.Threading.Thread.Sleep(50); }
+        }
+
         // "name = value" files, the ones the mod uses (settings.txt, engines.txt)
-        public static Dictionary<string, string> ReadPairs(string file)
+        public static Dictionary<string, string> ReadPairs(string file) => Pairs(ReadText(file));
+        public static Dictionary<string, string> Pairs(string text)
         {
             var d = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var l in ReadText(file).Split('\n'))
+            foreach (var l in text.Split('\n'))
             {
                 var line = l.Trim(); int i = line.IndexOf('=');
                 if (i > 0 && line[0] != '#') d[line.Substring(0, i).Trim()] = line.Substring(i + 1).Trim();
@@ -70,19 +81,25 @@ namespace OpenComms
         // changes one value and leaves the rest of the file as it is
         public static void SetPair(string file, string name, string value)
         {
-            var lines = ReadText(file).Replace("\r", "").Split('\n').Where(l => l.Length > 0).ToList();
+            var lines = ReadToChange(file).Replace("\r", "").Split('\n').Where(l => l.Length > 0).ToList();
             int at = lines.FindIndex(l => l.TrimStart().StartsWith(name) && l.TrimStart().Substring(name.Length).TrimStart().StartsWith("="));
             if (at >= 0) lines[at] = name + " = " + value; else lines.Add(name + " = " + value);
             WriteText(file, string.Join("\n", lines) + "\n");
         }
 
-        // the game may be reading the file at this very moment
+        // the game may be reading the file at this very moment; written apart first, so that it is never left half done
         public static void WriteText(string file, string text)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(file));
+            var part = file + ".new";
             for (int i = 0; ; i++)
-                try { File.WriteAllText(file, text, new UTF8Encoding(false)); return; }
-                catch (IOException) when (i < 10) { System.Threading.Thread.Sleep(50); }
+                try
+                {
+                    File.WriteAllText(part, text, new UTF8Encoding(false));
+                    if (File.Exists(file)) File.Replace(part, file, null); else File.Move(part, file);
+                    return;
+                }
+                catch (IOException) when (i < 20) { System.Threading.Thread.Sleep(50); }
         }
 
         public static long Size(string folder)

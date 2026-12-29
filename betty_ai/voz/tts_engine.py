@@ -79,11 +79,16 @@ class Pocket:
         from pocket_tts.models.model_state import export_model_state
         saved = f"{os.path.splitext(sample)[0]}.{self.variant}.safetensors"
         if os.path.exists(saved):
-            self.voices[vid] = self.model.get_state_for_audio_prompt(saved)
-            return
+            try:
+                self.voices[vid] = self.model.get_state_for_audio_prompt(saved)
+                return
+            except Exception as e:  # noqa: BLE001
+                log(f"{saved} is damaged, cloning again: {e}")
         state = self.model.get_state_for_audio_prompt(Path(sample))
+        part = f"{os.path.splitext(sample)[0]}.part.safetensors"   # the game may close, and this with it, halfway
         try:
-            export_model_state(state, saved)
+            export_model_state(state, part)
+            os.replace(part, saved)
         except Exception as e:  # noqa: BLE001
             log(f"could not save {saved}: {e}")
         self.voices[vid] = state
@@ -186,21 +191,26 @@ def cat_index():
     if _index is not None:
         return _index
     import glob
-    _index = {}
-    cats = sorted(glob.glob(os.path.join(GAME, "[0-9][0-9].cat")))
-    cats += sorted(glob.glob(os.path.join(GAME, "extensions", "*", "ext_[0-9][0-9].cat")))
+    found = {}
+    game = glob.escape(GAME)   # folders such as "X4 [GOG]"
+    cats = sorted(glob.glob(os.path.join(game, "[0-9][0-9].cat")))
+    cats += sorted(glob.glob(os.path.join(game, "extensions", "*", "ext_[0-9][0-9].cat")))
     for cat in cats:
         dat, off = cat[:-4] + ".dat", 0
-        with open(cat, encoding="utf-8", errors="replace") as f:
-            for line in f:
-                parts = line.rstrip("\n").rsplit(" ", 3)
-                if len(parts) != 4:
-                    continue
-                path, size = parts[0], int(parts[1])
-                low = path.lower()
-                if low.startswith("voice-l044/") or (low == "t/0001-l044.xml" and os.path.dirname(cat) == GAME):
-                    _index[low] = (dat, off, size)
-                off += size
+        try:
+            with open(cat, encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    parts = line.rstrip("\n").rsplit(" ", 3)
+                    if len(parts) != 4:
+                        continue
+                    path, size = parts[0], int(parts[1])
+                    low = path.lower()
+                    if low.startswith("voice-l044/") or (low == "t/0001-l044.xml" and os.path.dirname(cat) == GAME):
+                        found[low] = (dat, off, size)
+                    off += size
+        except (OSError, ValueError) as e:   # another mod's damaged file
+            log(f"{cat}: {e}")
+    _index = found
     return _index
 
 
@@ -301,12 +311,16 @@ def build_sample(page, out_wav, lines=None):
     if total < 4.0:
         raise RuntimeError(f"too few usable lines on page {page}")
     write_wav(out_wav, np.concatenate(pieces[:-1]), RATE)
-    with open(os.path.splitext(out_wav)[0] + ".txt", "w", encoding="utf-8") as f:
+    words = os.path.splitext(out_wav)[0] + ".txt"
+    with open(words + ".part", "w", encoding="utf-8") as f:
         f.write(" ".join(said))
+    os.replace(words + ".part", words)
     log(f"sample of voice {page}: {total:.1f} s")
 
 
 def game_voice(vid, page, name, female, lines=None):
+    if engine is None:
+        raise RuntimeError("the voice engine did not load")
     if vid in engine.voices:
         return
     sample = os.path.join(cfg["cache"], name + ".wav")
@@ -317,6 +331,8 @@ def game_voice(vid, page, name, female, lines=None):
 
 
 def say(ask):
+    if engine is None:
+        raise RuntimeError("the voice engine did not load")
     vid = ask.get("id") or "betty"
     if vid not in engine.voices:
         vid = ask.get("fallback")
@@ -333,6 +349,11 @@ def handle(ask):
                    quality=ask.get("quality") if ask.get("quality") in ("max", "high", "fast") else "high",
                    steps=max(1, min(8, int(ask.get("steps") or 4))), cache=ask.get("cache") or cfg["cache"])
         if engine is None or new != cfg:
+            engine = None   # never two models at once; and if this one fails, the next setup tries again
+            import gc
+            gc.collect()
+            if "torch" in sys.modules and sys.modules["torch"].cuda.is_available():
+                sys.modules["torch"].cuda.empty_cache()
             cfg.update(new)
             engine = OmniVoice() if cfg["engine"] == "omnivoice" else Pocket()
         return {"ok": True, "engine": cfg["engine"], "cloning": engine.cloning}
@@ -351,7 +372,7 @@ def main():
     # only the protocol goes to stdout: some libraries print there
     answers = os.fdopen(os.dup(1), "w", encoding="utf-8", newline="\n")
     os.dup2(2, 1)
-    sys.stdin.reconfigure(encoding="utf-8")
+    sys.stdin.reconfigure(encoding="utf-8", errors="replace")
     print(json.dumps({"ok": True, "ready": True}), file=answers, flush=True)
     for line in sys.stdin:
         line = line.lstrip("\ufeff").strip()

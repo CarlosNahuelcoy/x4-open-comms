@@ -285,3 +285,13 @@ en: This is how I sound, Commander.
 es: Así sueno yo, comandante.
 en: That voice did not work: %s
 es: Esa voz no funcionó: %s
+en: The autopilot switched itself off: we may already be there, or the controls were touched.
+es: El piloto automático se apagó solo: puede que ya hayamos llegado o que se tocaran los mandos.
+en: Player2 did not answer. Check your internet connection.
+es: Player2 no respondió. Revisa tu conexión a internet.
+en: Player2 closed your session. Write again to connect.
+es: Player2 cerró tu sesión. Vuelve a escribir para conectarte.
+en: Your Player2 account has run out of credits for now.
+es: Tu cuenta de Player2 se quedó sin créditos por ahora.
+en: Player2 is getting too many messages from your account. Wait a moment.
+es: Player2 está recibiendo demasiados mensajes de tu cuenta. Espera un momento.

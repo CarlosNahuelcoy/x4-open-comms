@@ -30,7 +30,7 @@ namespace OpenComms
             }
         }
         static string KeyIn(string body) => Json.Read(body).Str("p2Key", "p2_key");
-        static void Save(string key) { Directory.CreateDirectory(Paths.Data); File.WriteAllText(KeyFile, key); }
+        static void Save(string key) => Paths.WriteText(KeyFile, key);
 
         // The desktop app approves by itself if it is open; without it, the browser. show: the page and the code to approve.
         public static async Task Connect(string id, Action<string, string> show, CancellationToken stop)

@@ -193,6 +193,7 @@ namespace OpenComms.UI
                 c.Player2 ? Mood.Ok : Mood.None, new Btn(c.Player2 ? T("Connect again", "Volver a conectar") : T("Connect", "Conectar"), () => Do("player2", T("Asking Player2...", "Consultando a Player2..."), async (step, t) =>
                 {
                     await Player2.Connect(id, (url, code) => { Open(url); step(new Step(T("Approve it in the browser", "Apruébalo en el navegador") + (code == "" ? "" : T(" (code {0})", " (código {0})", code)) + T(". I am waiting here.", ". Aquí espero."))); }, t);
+                    BeginInvoke((Action)(() => online.Remove("player2")));
                     return Ended(Mood.Ok, null);
                 }), !c.Player2));
 
@@ -274,7 +275,9 @@ namespace OpenComms.UI
                 var service = s; online[s] = new List<OnlineVoice>();
                 Task.Run(async () =>
                 {
-                    List<OnlineVoice> l; try { l = await Voices.List(service, id, stop.Token).ConfigureAwait(false); } catch (Exception) { return; }
+                    List<OnlineVoice> l; try { l = await Voices.List(service, id, stop.Token).ConfigureAwait(false); } catch (Exception) { l = null; }
+                    // no answer: asked again the next time the page is drawn, not never
+                    if (l == null) { if (!IsDisposed && IsHandleCreated) BeginInvoke((Action)(() => { online.Remove(service); })); return; }
                     if (l.Count > 0 && !IsDisposed && IsHandleCreated) BeginInvoke((Action)(() => { online[service] = l; if (tab == "settings" && !(ActiveControl is TextBox) && !(ActiveControl is Drop d && d.DroppedDown)) Draw(); }));
                 });
             }
@@ -338,14 +341,22 @@ namespace OpenComms.UI
             Do("mod", T("Installing...", "Instalando..."), (step, t) => { Mod.Install(g, s => step(new Step(s))); return Task.FromResult(Ended(Mood.Ok, null)); });
         }
 
+        readonly SemaphoreSlim starting = new SemaphoreSlim(1);
         async Task<Speaker> Voice(string engine, Action<Step> step, CancellationToken t)
+        {
+            // one at a time: two buttons of different rows may ask for it at once
+            await starting.WaitAsync(t).ConfigureAwait(false);
+            try { return await Voice1(engine, step, t).ConfigureAwait(false); } finally { starting.Release(); }
+        }
+        async Task<Speaker> Voice1(string engine, Action<Step> step, CancellationToken t)
         {
             var s = speaker[0];
             if (s != null && s.Alive && s.Engine == engine) return s;
             Quiet();
             if (engine == "omnivoice" && Game.Running) throw new Problem(T("Close X4 first: the game and OmniVoice do not fit twice in the graphics card.", "Cierra X4 primero: el juego y OmniVoice no caben dos veces en la tarjeta de video."));
             s = speaker[0] = new Speaker();
-            await s.Start(c.Game, engine, c.Engine[engine], step, t).ConfigureAwait(false);
+            try { await s.Start(c.Game, engine, c.Engine[engine], step, t).ConfigureAwait(false); }
+            catch (Exception) { Quiet(); throw; }   // alive but without a model: the next try must start it again
             return s;
         }
         async Task<string> Speak(string engine, int who, bool female, string text, Action<Step> step, CancellationToken t)

@@ -65,7 +65,7 @@ It uses no administrator rights, starts nothing with Windows and sends no statis
 2. Run `install.bat`. It finds your game (Steam, GOG or another folder), copies the mod, and **looks for Pocket TTS or OmniVoice already on your computer: if you have one, it uses it as it is and downloads nothing.** Otherwise it asks which one you want.
 3. Start X4 and press F11.
 
-It is a script, not an `.exe`: open `installer\install.ps1` with Notepad and read what it does. It asks for no administrator rights and changes nothing in Windows. `install.bat -DetectOnly` only tells you what it finds. `uninstall.bat` removes everything.
+It is a script, not an `.exe`: open `installer\install.ps1` with Notepad and read what it does. It asks for no administrator rights and changes nothing in Windows. `install.bat -DetectOnly` only tells you what it finds. `uninstall.bat` removes the mod and asks whether to delete your conversations and settings too.
 
 Windows may warn you because the file comes from the Internet and is not signed (a certificate costs money every year). If you would rather not run it, use the manual way.
 
@@ -92,7 +92,7 @@ You do not have to trust it: its whole source code is `src\llm_bridge.c`, one fi
 
 ## Something is wrong
 
-Start the game with `-logfile debuglog.txt` and look for `[BETTY_AI]` in `Documents\Egosoft\X4\<number>\debuglog.txt`.
+Start the game with `-logfile open_comms.log` and look for `[BETTY_AI]` in `Documents\Egosoft\X4\<number>\open_comms.log`.
 
 | | |
 |---|---|

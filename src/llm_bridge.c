@@ -300,10 +300,49 @@ typedef struct {
     int used, alive;
     char key[32];                    /* name, to use it again after the interface reloads */
     HANDLE proc, inW, outR, thread;
+    HANDLE job;                      /* the process and its children: they die with the game */
+    HANDLE writer, wake;             /* its input is written from a thread: a busy engine must never stop the game */
     char *buf; size_t len, cap;      /* output not read yet (protected by g_lock) */
+    char *in; size_t inLen, inCap;   /* input not sent yet (protected by g_lock) */
+    int stop;
 } Proc;
 static Proc g_proc[MAX_PROC];
-static HANDLE g_job = NULL;
+
+static DWORD WINAPI proc_writer(LPVOID arg) {
+    Proc *p = (Proc *)arg;
+    for (;;) {
+        char *data; size_t n, at = 0; int stop;
+        EnterCriticalSection(&g_lock);
+        data = p->in; n = p->inLen; stop = p->stop;
+        p->in = NULL; p->inLen = p->inCap = 0;
+        LeaveCriticalSection(&g_lock);
+        if (stop) { free(data); return 0; }
+        if (!n) { free(data); WaitForSingleObject(p->wake, INFINITE); continue; }
+        while (at < n) {
+            DWORD put = 0, piece = n - at > 65536 ? 65536 : (DWORD)(n - at);
+            if (!WriteFile(p->inW, data + at, piece, &put, NULL)) { free(data); return 0; }   /* it ended */
+            at += put;
+        }
+        free(data);
+    }
+}
+
+/* frees the slot of a process that has ended; 0 if it cannot be done yet */
+static int proc_free(Proc *q) {
+    EnterCriticalSection(&g_lock);
+    q->stop = 1;
+    LeaveCriticalSection(&g_lock);
+    SetEvent(q->wake);
+    if (q->writer && WaitForSingleObject(q->writer, 1000) != WAIT_OBJECT_0) return 0;
+    if (q->thread && WaitForSingleObject(q->thread, 1000) != WAIT_OBJECT_0) return 0;
+    if (q->writer) CloseHandle(q->writer);
+    if (q->thread) CloseHandle(q->thread);
+    CloseHandle(q->wake); CloseHandle(q->proc); CloseHandle(q->inW); CloseHandle(q->outR);
+    if (q->job) CloseHandle(q->job);
+    free(q->buf); free(q->in);
+    memset(q, 0, sizeof(*q));
+    return 1;
+}
 
 static DWORD WINAPI proc_reader(LPVOID arg) {
     Proc *p = (Proc *)arg;
@@ -354,22 +393,13 @@ static int l_spawn(lua_State *L) {
     /* slots of ended processes are recycled */
     for (i = 0; i < MAX_PROC; i++) {
         Proc *q = &g_proc[i];
-        if (q->used && !q->alive) {
-            if (q->thread) { WaitForSingleObject(q->thread, 1000); CloseHandle(q->thread); }
-            CloseHandle(q->proc); CloseHandle(q->inW); CloseHandle(q->outR); free(q->buf);
-            memset(q, 0, sizeof(*q));
-        }
+        if (q->used && !q->alive) proc_free(q);
     }
     for (i = 0; i < MAX_PROC; i++) if (!g_proc[i].used) { p = &g_proc[i]; break; }
     if (!p) { lua_pushnil(L); lua_pushstring(L, "too many processes"); return 2; }
-    if (!g_job) {
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION li;
-        g_job = CreateJobObjectW(NULL, NULL);
-        memset(&li, 0, sizeof(li));
-        li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE; /* it dies with the game */
-        if (g_job) SetInformationJobObject(g_job, JobObjectExtendedLimitInformation, &li, sizeof(li));
-    }
     if (!CreatePipe(&inR, &inW, &sa, 0) || !CreatePipe(&outR, &outW, &sa, 0)) {
+        if (inR) CloseHandle(inR);
+        if (inW) CloseHandle(inW);
         lua_pushnil(L); lua_pushstring(L, "CreatePipe failed"); return 2;
     }
     SetHandleInformation(inW, HANDLE_FLAG_INHERIT, 0);
@@ -390,13 +420,39 @@ static int l_spawn(lua_State *L) {
         wsprintfA(msg, "could not start (code %lu)", (unsigned long)e);
         lua_pushnil(L); lua_pushstring(L, msg); return 2;
     }
-    if (g_job) AssignProcessToJobObject(g_job, pi.hProcess);
-    ResumeThread(pi.hThread); CloseHandle(pi.hThread);
     memset(p, 0, sizeof(*p));
+    {
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION li;
+        p->job = CreateJobObjectW(NULL, NULL);
+        memset(&li, 0, sizeof(li));
+        li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE; /* it dies with the game */
+        if (p->job) {
+            SetInformationJobObject(p->job, JobObjectExtendedLimitInformation, &li, sizeof(li));
+            AssignProcessToJobObject(p->job, pi.hProcess);
+        }
+    }
+    ResumeThread(pi.hThread); CloseHandle(pi.hThread);
+    p->wake = CreateEventW(NULL, FALSE, FALSE, NULL);
     p->used = 1; p->alive = 1; p->proc = pi.hProcess; p->inW = inW; p->outR = outR;
     lstrcpynA(p->key, key, sizeof(p->key));
     p->thread = CreateThread(NULL, 0, proc_reader, p, 0, NULL);
+    p->writer = CreateThread(NULL, 0, proc_writer, p, 0, NULL);
     lua_pushinteger(L, i + 1);
+    return 1;
+}
+
+/* b.stop(key) -> true if a process with that key was running: it and its children are closed */
+static int l_stop(lua_State *L) {
+    const char *key = luaL_checklstring(L, 1, NULL);
+    int i, any = 0;
+    for (i = 0; i < MAX_PROC; i++) {
+        Proc *q = &g_proc[i];
+        if (!q->used || !q->alive || lstrcmpA(q->key, key) != 0) continue;
+        q->key[0] = 0;               /* not to be taken for a running one while it ends */
+        if (!q->job || !TerminateJobObject(q->job, 0)) TerminateProcess(q->proc, 0);
+        any = 1;
+    }
+    lua_pushboolean(L, any);
     return 1;
 }
 
@@ -405,15 +461,24 @@ static Proc *get_proc(lua_State *L) {
     return (i >= 0 && i < MAX_PROC && g_proc[i].used) ? &g_proc[i] : NULL;
 }
 
-/* b.send(id, line) -> true | nil, reason   (adds the line break) */
+/* b.send(id, line) -> true | nil, reason   (adds the line break; only queues it, never waits) */
 static int l_send(lua_State *L) {
     Proc *p = get_proc(L);
-    size_t len = 0; DWORD put;
+    size_t len = 0;
     const char *s = luaL_checklstring(L, 2, &len);
     if (!p || !p->alive) { lua_pushnil(L); lua_pushstring(L, "the process is not running"); return 2; }
-    if (!WriteFile(p->inW, s, (DWORD)len, &put, NULL) || !WriteFile(p->inW, "\n", 1, &put, NULL)) {
-        lua_pushnil(L); lua_pushstring(L, "could not write"); return 2;
+    EnterCriticalSection(&g_lock);
+    if (p->inLen + len + 1 > p->inCap) {
+        size_t cap = (p->inLen + len + 1) * 2;
+        char *more = (char *)realloc(p->in, cap);
+        if (!more) { LeaveCriticalSection(&g_lock); lua_pushnil(L); lua_pushstring(L, "out of memory"); return 2; }
+        p->in = more; p->inCap = cap;
     }
+    memcpy(p->in + p->inLen, s, len);
+    p->inLen += len;
+    p->in[p->inLen++] = '\n';
+    LeaveCriticalSection(&g_lock);
+    SetEvent(p->wake);
     lua_pushinteger(L, 1);
     return 1;
 }
@@ -463,7 +528,7 @@ static int l_play(lua_State *L) {
 /* b.readfile(path) -> content | nil, reason   (4 MB at most) */
 static int l_readfile(lua_State *L) {
     wchar_t *w = to_wide(luaL_checklstring(L, 1, NULL));
-    HANDLE f = CreateFileW(w, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    HANDLE f = CreateFileW(w, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
     DWORD size, got = 0; char *buf;
     free(w);
     if (f == INVALID_HANDLE_VALUE) { lua_pushnil(L); lua_pushstring(L, "does not exist"); return 2; }
@@ -512,7 +577,7 @@ static int l_moddir(lua_State *L) {
 static int l_tempdir(lua_State *L) {
     wchar_t path[MAX_PATH];
     DWORD n = GetTempPathW(MAX_PATH - 16, path);
-    if (n == 0) { lua_pushnil(L); return 1; }
+    if (n == 0 || n >= MAX_PATH - 16) { lua_pushnil(L); return 1; }
     lstrcatW(path, L"betty_ai\\");
     CreateDirectoryW(path, NULL);
     push_utf8(L, path);
@@ -523,21 +588,34 @@ static int l_writefile(lua_State *L) {
     size_t len = 0; DWORD put = 0;
     const char *path = luaL_checklstring(L, 1, NULL);
     const char *data = luaL_checklstring(L, 2, &len);
-    wchar_t tmp[MAX_PATH], *w; HANDLE f;
+    wchar_t tmp[MAX_PATH], *w, *part; HANDLE f; int ok, i; size_t n;
     wchar_t ddir[MAX_PATH];
-    GetTempPathW(MAX_PATH - 16, tmp); lstrcatW(tmp, L"betty_ai\\");
+    { DWORD t = GetTempPathW(MAX_PATH - 16, tmp); if (t == 0 || t >= MAX_PATH - 16) tmp[0] = 0; else lstrcatW(tmp, L"betty_ai\\"); }
     data_dir(ddir);
     w = to_wide(path);
     { wchar_t *c; for (c = w; *c; c++) if (*c == L'/') *c = L'\\'; }
-    if ((_wcsnicmp(w, tmp, wcslen(tmp)) != 0 && (!ddir[0] || _wcsnicmp(w, ddir, wcslen(ddir)) != 0))
-        || wcsstr(w, L"..")) {
+    n = wcslen(w);
+    if (((!tmp[0] || _wcsnicmp(w, tmp, wcslen(tmp)) != 0) && (!ddir[0] || _wcsnicmp(w, ddir, wcslen(ddir)) != 0))
+        || wcsstr(w, L"\\..\\") || (n >= 3 && lstrcmpW(w + n - 3, L"\\..") == 0)) {
         free(w); lua_pushnil(L); lua_pushstring(L, "only the mod's temp and data folders can be written"); return 2;
     }
-    f = CreateFileW(w, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
-    free(w);
-    if (f == INVALID_HANDLE_VALUE) { lua_pushnil(L); lua_pushstring(L, "could not create"); return 2; }
-    WriteFile(f, data, (DWORD)len, &put, NULL);
+    /* written apart and then renamed: if the game dies halfway or the disk is full, the old file is still whole */
+    part = (wchar_t *)malloc((n + 5) * sizeof(wchar_t));
+    lstrcpyW(part, w); lstrcatW(part, L".tmp");
+    f = CreateFileW(part, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE) { free(w); free(part); lua_pushnil(L); lua_pushstring(L, "could not create"); return 2; }
+    ok = WriteFile(f, data, (DWORD)len, &put, NULL) && put == (DWORD)len;
     CloseHandle(f);
+    if (ok) {
+        ok = 0;
+        for (i = 0; i < 4 && !ok; i++) {     /* someone may be reading it at this very moment */
+            if (i) Sleep(3);
+            ok = MoveFileExW(part, w, MOVEFILE_REPLACE_EXISTING);
+        }
+    }
+    if (!ok) DeleteFileW(part);
+    free(w); free(part);
+    if (!ok) { lua_pushnil(L); lua_pushstring(L, "could not write"); return 2; }
     lua_pushinteger(L, 1);
     return 1;
 }
@@ -612,6 +690,7 @@ static int l_folders(lua_State *L) {
             do {
                 int n;
                 if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || fd.cFileName[0] == L'.' && (!fd.cFileName[1] || fd.cFileName[1] == L'.')) continue;
+                if (cap - len < 4) break;
                 n = WideCharToMultiByte(CP_UTF8, 0, fd.cFileName, -1, out + len, (int)(cap - len - 2), NULL, NULL);
                 if (n <= 0) break;   /* full */
                 len += n - 1; out[len++] = '\n';
@@ -628,7 +707,7 @@ static const luaL_Reg funcs[] = {
     {"exists", l_exists}, {"folders", l_folders},
     {"hello", l_hello}, {"request", l_request}, {"poll", l_poll},
     {"settext", l_settext}, {"gettext", l_gettext},
-    {"spawn", l_spawn}, {"send", l_send}, {"recv", l_recv},
+    {"spawn", l_spawn}, {"stop", l_stop}, {"send", l_send}, {"recv", l_recv},
     {"play", l_play}, {"readfile", l_readfile}, {"writefile", l_writefile},
     {"moddir", l_moddir}, {"tempdir", l_tempdir}, {"datadir", l_datadir}, {"openurl", l_openurl}, {"key", l_key}, {NULL, NULL}
 };

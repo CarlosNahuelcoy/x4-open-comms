@@ -101,6 +101,13 @@ function Save-Engine([string]$engine, [string]$python) {
 }
 # the same search the mod does in the game: folder names only, nothing is opened or changed
 function Find-Engine([string]$engine) {
+    # what the player wrote in the mod's settings wins, like in the game
+    $setting = if ($engine -eq "omnivoice") { "omnivoice_python" } else { "python" }
+    if (Test-Path -LiteralPath "$data\settings.txt") {
+        foreach ($l in Get-Content -LiteralPath "$data\settings.txt" -Encoding UTF8) {
+            if ($l -match "^\s*$setting\s*=\s*`"?(.+?)`"?\s*$" -and (Test-Engine ($Matches[1] -replace "/", "\") $engine)) { return ($Matches[1] -replace "/", "\") }
+        }
+    }
     $saved = (Read-Engines)[$engine]
     if ($saved -and (Test-Engine $saved $engine)) { return $saved }
     foreach ($c in @(Get-Command python.exe -All -ErrorAction SilentlyContinue)) { if (Test-Engine $c.Source $engine) { return $c.Source } }
@@ -198,7 +205,9 @@ function Add-AudioReader([string]$python) {
     $site = (Get-PythonHome $python) + "\Lib\site-packages"
     foreach ($p in "$site\av", "$site\soundfile.py", "$data\pylibs\av") { if (Test-Path -LiteralPath $p) { return } }
     Say (L "  Adding PyAV, to read the game's audio, to $data\pylibs" "  Agrego PyAV, para leer el audio del juego, en $data\pylibs")
-    Invoke-Python $python ($pip + @("--no-deps", "--target", "$data\pylibs", "av"))
+    # their pip may be years old, or missing: only options every one understands, and the installation goes on without it
+    try { Invoke-Python $python @("-m", "pip", "install", "--disable-pip-version-check", "--timeout", "30", "--retries", "10", "--progress-bar", "off", "-q", "--no-deps", "--target", "$data\pylibs", "av==18.1.1") }
+    catch { Say (L "  It could not be added. Add the package `"av`" to that Python yourself, or the voices cannot be cloned." "  No se pudo agregar. Agrega tú el paquete `"av`" a ese Python, o no se podrán clonar las voces.") "Yellow" }
 }
 
 # ---------------------------------------------------------------- trying the voice, exactly as the mod does it
@@ -276,7 +285,7 @@ function Main {
         $dest = "$g\extensions\betty_ai"
         if (-not (Ask (L "Install the mod in $dest ?" "¿Instalar el mod en $dest ?"))) { continue }
         New-Item -ItemType Directory -Force $dest | Out-Null
-        Copy-Item -Path "$source\*" -Destination $dest -Recurse -Force
+        Get-ChildItem -LiteralPath $source -Force | Copy-Item -Destination $dest -Recurse -Force
         # an antivirus may remove a file without a word: better to know now
         foreach ($f in Get-ChildItem -LiteralPath $source -Recurse -File) {
             $there = $dest + $f.FullName.Substring($source.Length)
@@ -307,8 +316,8 @@ function Main {
             Say (L "`nInstalling $engine in $data\$engine" "`nInstalo $engine en $data\$engine") "Cyan"
             $python = if ($engine -eq "pocket") { Install-Pocket } else { Install-OmniVoice }
         }
-        Add-AudioReader $python
         Save-Engine $engine $python
+        Add-AudioReader $python
         Say (L "`nMaking Betty's voice from your game and trying it (the first time it downloads the voice model)..." "`nCreo la voz de Betty con tu juego y la pruebo (la primera vez descarga el modelo de voz)...") "Cyan"
         $cloning = Test-Voice $python $engine $done[0]
         if ($engine -eq "pocket" -and -not $cloning) {

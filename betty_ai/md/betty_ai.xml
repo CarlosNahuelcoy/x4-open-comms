@@ -136,6 +136,25 @@
       </actions>
     </cue>
 
+    <!-- Memory: a mark per time this game was loaded, kept inside the save. The Lua uses it to know which memories belong
+         to the save being played (see Memory in betty_ai.lua). -->
+    <cue name="MemoryGet" instantiate="true">
+      <conditions>
+        <event_ui_triggered screen="'betty_ai'" control="'memory_get'" />
+      </conditions>
+      <actions>
+        <raise_lua_event name="'betty_ai.memory'" param="if @md.BettyAI.Events.$Memory then md.BettyAI.Events.$Memory else ''" />
+      </actions>
+    </cue>
+    <cue name="MemoryAdd" instantiate="true">
+      <conditions>
+        <event_ui_triggered screen="'betty_ai'" control="'memory_add'" />
+      </conditions>
+      <actions>
+        <set_value name="md.BettyAI.Events.$Memory" exact="(if @md.BettyAI.Events.$Memory then md.BettyAI.Events.$Memory else '') + event.param3" />
+      </actions>
+    </cue>
+
     <!-- ================= Events ================= -->
     <cue name="Events">
       <actions>

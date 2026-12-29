@@ -16,7 +16,7 @@ Hay tres formas de instalarlo y todas dan el mismo resultado: el **launcher** (r
 2. Ejecuta `install.bat`. Encuentra tu juego, copia el mod y **busca si ya tienes Pocket TTS u OmniVoice: si los tienes, los usa tal como están y no descarga nada.** Si no, te pregunta cuál quieres.
 3. Abre X4 y pulsa F11.
 
-No es un `.exe`: es texto. Abre `installer\install.ps1` con el Bloc de notas y mira qué hace. No pide permisos de administrador. `install.bat -DetectOnly` solo dice lo que encuentra y `uninstall.bat` lo quita todo.
+No es un `.exe`: es texto. Abre `installer\install.ps1` con el Bloc de notas y mira qué hace. No pide permisos de administrador. `install.bat -DetectOnly` solo dice lo que encuentra y `uninstall.bat` quita el mod y pregunta si borrar también tus conversaciones y ajustes.
 
 ## A mano
 

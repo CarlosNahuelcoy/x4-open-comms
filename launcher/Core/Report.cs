@@ -55,18 +55,23 @@ namespace OpenComms
             s.AppendLine("Free space: " + string.Join(", ", DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Fixed && d.IsReady).Select(d => d.Name + " " + d.AvailableFreeSpace / 1073741824 + " GB")));
             if (!string.IsNullOrEmpty(tests)) s.AppendLine("\r\nTests:\r\n" + tests);
             var settings = Paths.ReadText(Paths.InData("settings.txt"));
-            s.AppendLine("\r\nSettings:\r\n" + string.Join("\r\n", settings.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0 && l[0] != '#' && !Regex.IsMatch(l, "key|token|personality", RegexOptions.IgnoreCase))));
+            s.AppendLine("\r\nSettings:\r\n" + Public(settings));
             var session = Paths.InData("session.txt");
-            s.AppendLine("\r\nLast time in the game: " + (File.Exists(session) ? File.GetLastWriteTime(session).ToString("yyyy-MM-dd HH:mm") + (Mod != null && Mod.Installed && File.GetLastWriteTime(Path.Combine(OpenComms.Mod.Folder(Game), "content.xml")) > File.GetLastWriteTime(session) ? "  (before the mod was updated)" : "") + "\r\n" + Paths.ReadText(session) : "the mod has not run yet"));
+            s.AppendLine("\r\nLast time in the game: " + (File.Exists(session) ? File.GetLastWriteTime(session).ToString("yyyy-MM-dd HH:mm") + (Mod != null && Mod.Installed && File.GetLastWriteTime(Path.Combine(OpenComms.Mod.Folder(Game), "content.xml")) > File.GetLastWriteTime(session) ? "  (before the mod was updated)" : "") + "\r\n" + Public(Paths.ReadText(session)) : "the mod has not run yet"));
             return Clean(s.ToString());
         }
 
-        public static string Clean(string s)
+        // without the lines where the player wrote something of their own
+        static string Public(string text) => string.Join("\r\n", text.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0 && l[0] != '#' && !Regex.IsMatch(l, @"token|personality|(^|\s)\S*key\s*=|openai_url", RegexOptions.IgnoreCase)));
+
+        public static string Clean(string s) => Clean(s, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile).TrimEnd('\\'), Environment.UserName);
+        public static string Clean(string s, string profile, string account)
         {
-            var user = Path.GetFileName(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile).TrimEnd('\\'));
+            // the whole folder first: a name with a space would be cut in half
+            if (profile.Length > 3) s = Regex.Replace(s, Regex.Escape(profile).Replace(@"\\", @"[\\/]+"), @"C:\Users\<user>", RegexOptions.IgnoreCase);
             s = Regex.Replace(s, @"([\\/]Users[\\/])[^\\/\s""]+", "$1<user>", RegexOptions.IgnoreCase);
-            if (user.Length > 2) s = Regex.Replace(s, @"\b" + Regex.Escape(user) + @"\b", "<user>", RegexOptions.IgnoreCase);
-            var key = OpenComms.Player2.Key; if (key.Length > 0) s = s.Replace(key, "<key>");
+            foreach (var user in new[] { Path.GetFileName(profile), account }) if (user.Length > 2) s = Regex.Replace(s, @"(?<!\w)" + Regex.Escape(user) + @"(?!\w)", "<user>", RegexOptions.IgnoreCase);
+            foreach (var key in Settings.Keys.Concat(new[] { OpenComms.Player2.Key })) if (key.Length > 5) s = s.Replace(key, "<key>");
             s = Regex.Replace(s, @"\b(hf_|sk[-_]|p2_)[A-Za-z0-9_\-]{6,}", "<key>");
             s = Regex.Replace(s, @"(?i)bearer\s+\S+", "Bearer <key>");
             return Regex.Replace(s, @"[\w.+-]+@[\w-]+\.[\w.]+", "<mail>");
@@ -75,7 +80,7 @@ namespace OpenComms
         public static string LogFile()
         {
             var p = OpenComms.Game.Profile();
-            return p == null ? null : Directory.GetFiles(p, "*.log").OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault();
+            return p == null ? null : Directory.GetFiles(p, "*.log").Concat(Directory.GetFiles(p, "debuglog*.txt")).OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault();
         }
     }
 }
