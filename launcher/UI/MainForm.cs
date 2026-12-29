@@ -188,14 +188,19 @@ namespace OpenComms.UI
                 : T("I cannot tell yet: open the game once and come back.", "Todavía no lo sé: abre el juego una vez y vuelve."), c.Protected == false ? Mood.Ok : Mood.Warn);
 
             var id = Mod.ClientId(c.Game);
-            Add("player2", "4. " + T("The AI: Player2", "La IA: Player2"), c.Player2 ? T("Connected. It writes what Betty and the crew say.", "Conectado. Escribe lo que dicen Betty y la tripulación.")
-                : T("It writes what Betty and the crew say. Your browser opens so that you can approve it; its desktop app is not needed.", "Escribe lo que dicen Betty y la tripulación. Se abre tu navegador para que lo apruebes; no hace falta su app de escritorio."),
+            var ai = Ai.Now;
+            var others = new Btn(T("Use another AI", "Usar otra IA"), () => Go("settings"));
+            if (ai.Id != "player2")
+                Add("ai", "4. " + T("The AI: {0}", "La IA: {0}", Ai.Title(ai)), c.AiMissing ?? T("It writes what Betty and the crew say. Try it below: \"Talk\".", "Escribe lo que dicen Betty y la tripulación. Pruébalo abajo: «Hablar»."), c.AiMissing == null ? Mood.Ok : Mood.Warn,
+                    new Btn(T("Set it up", "Configurarla"), () => Go("settings"), c.AiMissing != null), new Btn(T("Use Player2", "Usar Player2"), () => { Save("ai_service", "player2"); Look_(); }));
+            else Add("player2", "4. " + T("The AI: Player2", "La IA: Player2"), c.Player2 ? T("Connected. It writes what Betty and the crew say.", "Conectado. Escribe lo que dicen Betty y la tripulación.")
+                : T("It writes what Betty and the crew say. Recommended to start: free, and your browser opens so that you can approve it. You can also use Gemini, OpenAI, OpenRouter, Groq, DeepSeek or a model on your PC.", "Escribe lo que dicen Betty y la tripulación. Recomendada para empezar: es gratis y se abre tu navegador para que lo apruebes. También puedes usar Gemini, OpenAI, OpenRouter, Groq, DeepSeek o un modelo en tu PC."),
                 c.Player2 ? Mood.Ok : Mood.None, new Btn(c.Player2 ? T("Connect again", "Volver a conectar") : T("Connect", "Conectar"), () => Do("player2", T("Asking Player2...", "Consultando a Player2..."), async (step, t) =>
                 {
                     await Player2.Connect(id, (url, code) => { Open(url); step(new Step(T("Approve it in the browser", "Apruébalo en el navegador") + (code == "" ? "" : T(" (code {0})", " (código {0})", code)) + T(". I am waiting here.", ". Aquí espero."))); }, t);
                     BeginInvoke((Action)(() => online.Remove("player2")));
                     return Ended(Mood.Ok, null);
-                }), !c.Player2));
+                }), !c.Player2), others);
 
             var v = c.Voice;
             Add("voice", "5. " + T("The voice", "La voz"), v == null ? T("Pocket TTS clones the voices of your own game with the processor, free. You can also use online voices or only subtitles.", "Pocket TTS clona las voces de tu propio juego con el procesador, gratis. También puedes usar voces en línea o solo subtítulos.")
@@ -204,7 +209,7 @@ namespace OpenComms.UI
 
             Box(out var box, ask, x => ask = x, T("What to say to Betty", "Qué decirle a Betty"));
             Add("talk", T("Try everything together", "Probar todo junto"), T("Write something to Betty: the AI answers and she says it with her voice, without opening the game.", "Escríbele algo a Betty: la IA responde y ella lo dice con su voz, sin abrir el juego."), Mood.None,
-                box, new Btn(T("Talk", "Hablar"), Talk) { Enabled = c.Player2 && m.Installed });
+                box, new Btn(T("Talk", "Hablar"), Talk) { Enabled = c.AiMissing == null && m.Installed });
             Add("play", T("Play", "Jugar"), c.Running ? T("X4 is open.", "X4 está abierto.") : T("Or start the game as always. \"With a log\" helps if you are going to report a problem.", "O abre el juego como siempre. «Con registro» ayuda si vas a informar de un problema."), Mood.None,
                 new Btn(T("Play X4", "Jugar X4"), () => Play(false), true) { Enabled = !c.Running }, new Btn(T("Play with a log", "Jugar con registro"), () => Play(true)) { Enabled = !c.Running });
         }
@@ -229,7 +234,7 @@ namespace OpenComms.UI
             page.Controls.Add(new Heading(T("Settings", "Ajustes"), T("The same ones as the gear button in the game. They are saved right away and, if the game is open, it takes them in a couple of seconds.",
                 "Los mismos que el botón del engranaje en el juego. Se guardan al momento y, si el juego está abierto, los toma en un par de segundos.")));
             int wide = Look.S(320);
-            foreach (var s in Settings.All())
+            foreach (var s in Settings.All().Where(x => x.Shown()))
             {
                 var k = s;
                 if (s.Kind == Kind.Section) { page.Controls.Add(new Heading(s.Label, s.Note ?? "", 12.5f)); continue; }
@@ -242,8 +247,8 @@ namespace OpenComms.UI
                     bool has = Settings.Key(s.Key) != "";
                     var box = new TextBox { Width = Look.S(220), UseSystemPasswordChar = true, MaxLength = s.Max, Font = Look.F(11), BackColor = Look.Side, ForeColor = Look.Text, BorderStyle = BorderStyle.FixedSingle };
                     page.Controls.Add(new Line(s.Label, has ? T("Saved on this computer.", "Guardada en esta PC.") : T("None. It is kept only on this computer.", "Ninguna. Se guarda solo en esta PC."), box,
-                        new Btn(T("Save", "Guardar"), () => { if (box.Text.Trim() == "") return; Settings.SetKey(k.Key, box.Text); box.Clear(); online.Remove(k.Key); Draw(); }),
-                        has ? new Btn(T("Delete", "Borrar"), () => { Settings.SetKey(k.Key, ""); online.Remove(k.Key); Draw(); }) : null));
+                        new Btn(T("Save", "Guardar"), () => { if (box.Text.Trim() == "") return; Settings.SetKey(k.Key, box.Text); box.Clear(); online.Remove(k.Key); Draw(); Look_(); }),
+                        has ? new Btn(T("Delete", "Borrar"), () => { Settings.SetKey(k.Key, ""); online.Remove(k.Key); Draw(); Look_(); }) : s.Page != null ? new Btn(T("Get one", "Conseguir una"), () => Open(k.Page)) : null));
                     continue;
                 }
                 page.Controls.Add(new Line(s.Label, s.Note, control));
@@ -261,6 +266,8 @@ namespace OpenComms.UI
         void Save(string key, string value)
         {
             try { Settings.Set(key, value); } catch (Exception e) { MessageBox.Show(e.Message, "Open Comms"); }
+            if (key.StartsWith("ai_")) { result.Remove("talk"); Look_(); }
+            if (key == "ai_service") BeginInvoke((Action)Draw);
             if (key.StartsWith("openai") || key == "voice_language") online.Clear();
             // the voice in use here was loaded with the old ones
             if (key == "voice_language" || key == "clone_engine") Quiet();
@@ -375,7 +382,7 @@ namespace OpenComms.UI
             var id = Mod.ClientId(c.Game); var text = ask; var v = c.Voice;
             Do("talk", T("Betty is thinking...", "Betty está pensando..."), async (step, t) =>
             {
-                var a = await Player2.Talk(id, text, t).ConfigureAwait(false);
+                var a = await Ai.Talk(id, text, t).ConfigureAwait(false);
                 step(new Step("Betty: " + a.Item1));
                 var said = v == null ? T("There is no voice installed yet.", "Todavía no hay una voz instalada.") : await Speak(v, 0, true, a.Item1, step, t).ConfigureAwait(false);
                 return Ended(Mood.Ok, "Betty: " + a.Item1 + "\n" + T("The AI answered in {0:0.0} s. ", "La IA respondió en {0:0.0} s. ", a.Item2) + said);

@@ -29,7 +29,11 @@ Con el juego cerrado, haz doble clic en `make_lips.bat`, en `X4 Foundations\exte
 
 ## 4. Conectar la IA
 
-Carga tu partida, pulsa **F11** y escríbele algo a Betty. La primera vez se abre tu navegador para que apruebes el mod en Player2, la IA que escribe lo que dicen (basta una cuenta gratis para probar; no hace falta su app de escritorio).
+Una IA escribe lo que dicen, y tú eliges cuál.
+
+**Player2 (recomendado para empezar).** Carga tu partida, pulsa **F11** y escríbele algo a Betty. La primera vez se abre tu navegador para que apruebes el mod; si no tienes cuenta, puedes crearla gratis en https://player2.game. Tiene modelos gratuitos que bastan para probar el mod y créditos gratis cada día. No hace falta su app de escritorio.
+
+**Otra.** F11, engranaje, *Inteligencia artificial*: Gemini, OpenAI, OpenRouter, Groq, DeepSeek, Ollama o LM Studio en tu computadora, o cualquier otra compatible con OpenAI. *Conseguir una clave* abre la página correcta; copia la clave, pégala y listo.
 
 Ya te responde por escrito. Falta la voz.
 

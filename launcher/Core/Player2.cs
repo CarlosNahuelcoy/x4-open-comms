@@ -11,7 +11,7 @@ using static OpenComms.Lang;
 
 namespace OpenComms
 {
-    // Player2 is the AI that writes what they say. The key is kept in the same file the mod uses, and it is only sent to Player2.
+    // Player2: the AI recommended to start (the others, in Ai.cs). The key is kept in the same file the mod uses, and it is only sent to Player2.
     static class Player2
     {
         const string Web = "https://api.player2.game/v1", App = "http://127.0.0.1:4315/v1";
@@ -68,6 +68,13 @@ namespace OpenComms
         static readonly string Situation = string.Concat(Enumerable.Range(1, 40).Select(i =>
             "Contact " + i + ": " + new[] { "Argon freighter, neutral, carrying energy cells", "Teladi miner, friendly, full of ore", "Paranid patrol frigate, neutral, on its route", "unknown fighter, far away, not hostile" }[i % 4] + ", " + (i * 1.7).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " km from the ship.\n"));
 
+        public static string TestSystem => "You are Betty, the computer of the player's spaceship in the game X4: Foundations: calm, precise, dry humour. This is a test before the game starts: the ship is docked and everything is quiet. Answer in English, in one or two short sentences, only with what you say aloud.\nWhat the ship sees now:\n" + Situation;
+        public static string Said(Dictionary<string, object> choice)
+        {
+            var answer = System.Text.RegularExpressions.Regex.Replace((choice.Get("message") as Dictionary<string, object>).Str("content"), "(?s)^.*</think>", "").Trim();
+            return System.Text.RegularExpressions.Regex.Replace(answer, "^Betty:\\s*", "").Trim('"', ' ');
+        }
+
         public static async Task<Tuple<string, double>> Talk(string id, string text, CancellationToken stop)
         {
             if (!Connected) throw new Problem(T("Connect Player2 first.", "Conecta primero Player2."));
@@ -76,7 +83,7 @@ namespace OpenComms
                 ["stream"] = false,
                 ["messages"] = new object[]
                 {
-                    new Dictionary<string, object> { ["role"] = "system", ["content"] = "You are Betty, the computer of the player's spaceship in the game X4: Foundations: calm, precise, dry humour. This is a test before the game starts: the ship is docked and everything is quiet. Answer in English, in one or two short sentences, only with what you say aloud.\nWhat the ship sees now:\n" + Situation },
+                    new Dictionary<string, object> { ["role"] = "system", ["content"] = TestSystem },
                     new Dictionary<string, object> { ["role"] = "user", ["content"] = text },
                 },
             };
@@ -88,9 +95,7 @@ namespace OpenComms
                 if (r.Key >= 500 && attempt < 3) { await Task.Delay(2000, stop).ConfigureAwait(false); continue; }
                 if (r.Key == 401 || r.Key == 403) throw new Problem(T("Player2 no longer accepts this session: connect again.", "Player2 ya no acepta esta sesión: conéctate de nuevo."));
                 if (r.Key == 402 || r.Key == 429) throw new Problem(T("Player2 says there is no credit left, or too many requests. Look at your account in player2.game.", "Player2 dice que no queda crédito o que hay demasiadas peticiones. Mira tu cuenta en player2.game."));
-                var choice = ((Json.Read(r.Value).Get("choices") as object[])?.FirstOrDefault() as Dictionary<string, object>).Get("message") as Dictionary<string, object>;
-                var answer = System.Text.RegularExpressions.Regex.Replace(choice.Str("content"), "(?s)^.*</think>", "").Trim();
-                answer = System.Text.RegularExpressions.Regex.Replace(answer, "^Betty:\\s*", "").Trim('"', ' ');
+                var answer = Said((Json.Read(r.Value).Get("choices") as object[])?.FirstOrDefault() as Dictionary<string, object>);
                 if (r.Key != 200 || answer == "") throw new Problem(T("Player2 is having trouble (HTTP {0}). Try later.", "Player2 tiene problemas (HTTP {0}). Prueba más tarde.", r.Key));
                 return Tuple.Create(answer, clock.Elapsed.TotalSeconds);
             }

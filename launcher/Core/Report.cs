@@ -12,12 +12,12 @@ namespace OpenComms
     class Checkup
     {
         public List<string> Games; public string Game; public bool Running, Disabled, Sac; public bool? Protected; public int GameVersion;
-        public ModStatus Mod; public Dictionary<string, string> Engine = new Dictionary<string, string>(); public Gpu Gpu; public bool Player2;
+        public ModStatus Mod; public Dictionary<string, string> Engine = new Dictionary<string, string>(); public Gpu Gpu; public bool Player2; public string AiMissing;
         public const int Needs = 900;
 
         public static Checkup Run(string wanted, IEnumerable<string> known = null)
         {
-            var c = new Checkup { Games = OpenComms.Game.FindAll(known), Running = OpenComms.Game.Running, Gpu = Gpu.Find(), Player2 = OpenComms.Player2.Connected, Sac = Engines.SmartAppControl() };
+            var c = new Checkup { Games = OpenComms.Game.FindAll(known), Running = OpenComms.Game.Running, Gpu = Gpu.Find(), Player2 = OpenComms.Player2.Connected, AiMissing = Ai.Missing(), Sac = Engines.SmartAppControl() };
             c.Game = c.Games.FirstOrDefault(g => string.Equals(g, wanted, StringComparison.OrdinalIgnoreCase)) ?? c.Games.FirstOrDefault();
             foreach (var e in Engines.All) c.Engine[e] = Engines.Find(e);
             if (c.Game == null) return c;
@@ -51,6 +51,7 @@ namespace OpenComms
             }
             foreach (var e in Engines.All) s.AppendLine(Engines.Title(e) + ": " + (Engine[e] == null ? "not installed" : Engine[e] + (Engines.Unfinished(Engine[e]) ? "  UNFINISHED" : "")));
             s.AppendLine("NVIDIA card: " + (Gpu.Name == "" ? "none" : Gpu.Name + ", " + Gpu.Mb + " MB") + (Sac ? "   Smart App Control ON" : ""));
+            s.AppendLine("AI: " + Ai.Now.Id + (AiMissing == null ? ", ready" : ", NOT ready: " + AiMissing));
             s.AppendLine("Player2: " + (Player2 ? "connected" : "not connected"));
             s.AppendLine("Free space: " + string.Join(", ", DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Fixed && d.IsReady).Select(d => d.Name + " " + d.AvailableFreeSpace / 1073741824 + " GB")));
             if (!string.IsNullOrEmpty(tests)) s.AppendLine("\r\nTests:\r\n" + tests);
@@ -62,7 +63,7 @@ namespace OpenComms
         }
 
         // without the lines where the player wrote something of their own
-        static string Public(string text) => string.Join("\r\n", text.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0 && l[0] != '#' && !Regex.IsMatch(l, @"token|personality|(^|\s)\S*key\s*=|openai_url", RegexOptions.IgnoreCase)));
+        static string Public(string text) => string.Join("\r\n", text.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0 && l[0] != '#' && !Regex.IsMatch(l, @"token|personality|(^|\s)\S*key\s*=|_url", RegexOptions.IgnoreCase)));
 
         public static string Clean(string s) => Clean(s, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile).TrimEnd('\\'), Environment.UserName);
         public static string Clean(string s, string profile, string account)
@@ -72,7 +73,7 @@ namespace OpenComms
             s = Regex.Replace(s, @"([\\/]Users[\\/])[^\\/\s""]+", "$1<user>", RegexOptions.IgnoreCase);
             foreach (var user in new[] { Path.GetFileName(profile), account }) if (user.Length > 2) s = Regex.Replace(s, @"(?<!\w)" + Regex.Escape(user) + @"(?!\w)", "<user>", RegexOptions.IgnoreCase);
             foreach (var key in Settings.Keys.Concat(new[] { OpenComms.Player2.Key })) if (key.Length > 5) s = s.Replace(key, "<key>");
-            s = Regex.Replace(s, @"\b(hf_|sk[-_]|p2_)[A-Za-z0-9_\-]{6,}", "<key>");
+            s = Regex.Replace(s, @"\b(hf_|sk[-_]|p2_|gsk_|AIza|AQ\.)[A-Za-z0-9_\-]{6,}", "<key>");
             s = Regex.Replace(s, @"(?i)bearer\s+\S+", "Bearer <key>");
             return Regex.Replace(s, @"[\w.+-]+@[\w-]+\.[\w.]+", "<mail>");
         }

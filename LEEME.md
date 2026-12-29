@@ -2,7 +2,15 @@
 
 Habla con Betty, la computadora de tu nave, y con la tripulación. **F11** abre la ventana; el botón del engranaje tiene los ajustes. Para instalarlo a mano, mira [INSTALAR.md](INSTALAR.md). La guía completa está en `README.md` (en inglés).
 
-Hace falta X4 9.00 con el *Protected UI Mode* desactivado (menú de ajustes de las extensiones; el propio juego lo pregunta), porque el mod usa una DLL, y una cuenta de Player2, que es la IA que escribe lo que dicen: la primera vez se abre el navegador para aprobarlo.
+Hace falta X4 9.00 con el *Protected UI Mode* desactivado (menú de ajustes de las extensiones; el propio juego lo pregunta), porque el mod usa una DLL, y una IA que escriba lo que dicen.
+
+## Qué IA usar
+
+**[Player2](https://player2.game)** es la recomendada para empezar: es gratis, tiene modelos gratuitos para probar el mod y créditos gratis cada día, y no hay que copiar ninguna clave (la primera vez se abre el navegador para aprobarlo). No hace falta su app de escritorio.
+
+También puedes usar **[Gemini](https://aistudio.google.com/apikey)** o **[Groq](https://console.groq.com/keys)** (sus claves tienen un nivel gratuito), **[OpenRouter](https://openrouter.ai/settings/keys)** (cientos de modelos, algunos gratis con pocos mensajes al día), **[OpenAI](https://platform.openai.com/api-keys)** o **[DeepSeek](https://platform.deepseek.com/api_keys)** (pagas lo que usas), **Ollama o LM Studio** en tu computadora, o cualquier otro servicio compatible con OpenAI. Se elige en los ajustes, en *Inteligencia artificial*, y se puede cambiar cuando quieras.
+
+## Instalar
 
 Hay tres formas de instalarlo y todas dan el mismo resultado: el **launcher** (recomendado: pulsar botones y jugar), **`install.bat`** (un script de texto que lo hace solo) o **a mano**, con todos los archivos y pasos.
 

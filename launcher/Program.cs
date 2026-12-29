@@ -13,7 +13,7 @@ namespace OpenComms
     //   --remove                                    takes the mod out; conversations and settings stay
     //   --voice pocket|omnivoice [--folder <dir>]   installs a voice engine
     //   --say <text> [--page <n>]                   one line with the installed engine (page 0 = Betty)
-    //   --ask <text>                                a real answer from Player2
+    //   --ask <text>                                a real answer from the chosen AI
     //   --shot <file.png> [--tab start|settings|voice|help]  a picture of the window
     // Common: --game <folder>  --lang en|es  --out <file>
     static class Program
@@ -49,7 +49,7 @@ namespace OpenComms
                     if (Arg("--install") != null) { Mod.Install(c.Game, Write); Write("installed " + Mod.Version); }
                     if (Arg("--remove") != null) { Mod.Remove(c.Game); Write("removed"); }
                     if (Arg("--voice") is string v) Write("engine: " + Engines.Install(v, Arg("--folder"), Step, CancellationToken.None).GetAwaiter().GetResult());
-                    if (Arg("--ask") is string q) { var r = Player2.Talk(Mod.ClientId(c.Game), q, CancellationToken.None).GetAwaiter().GetResult(); Write(string.Format("answer in {0:0.0} s: {1}", r.Item2, r.Item1)); }
+                    if (Arg("--ask") is string q) { var r = Ai.Talk(Mod.ClientId(c.Game), q, CancellationToken.None).GetAwaiter().GetResult(); Write(string.Format("answer in {0:0.0} s: {1}", r.Item2, r.Item1)); }
                     if (Arg("--say") is string text)
                     {
                         c = Checkup.Run(c.Game, new[] { c.Game });

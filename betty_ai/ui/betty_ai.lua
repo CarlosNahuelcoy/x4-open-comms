@@ -1,9 +1,9 @@
--- Open Comms: Betty, the ship's computer, and the crew, connected to an LLM through Player2.
+-- Open Comms: Betty, the ship's computer, and the crew, connected to an LLM (Player2 or the service the player chooses).
 --
 -- How it works:
 --   * You write in the mod's window (F11) or in the game's chat window -> the mod takes the message
 --     (chat window without Venture: anything not starting with "/"; with Venture: only what starts with "@").
---   * It asks the MD script for the situation (sector, ship, credits) and then asks Player2.
+--   * It asks the MD script for the situation (sector, ship, credits) and then asks the AI.
 --   * The answer comes in the spoken language (English by default); each sentence is said with the
 --     character's voice (a local engine started by the DLL, or an online one) and shown as a NATIVE subtitle,
 --     translated to the subtitle language: the DLL rewrites in memory our own lines of the text
@@ -59,6 +59,11 @@ local CFG = {
 	dll = BETTY_AI_DLL or "extensions/betty_ai/llm_bridge.dll",
 	maxHistory = 16,
 	-- what follows can be changed in the game or in config.txt
+	ai_service = "player2",                   -- who writes what they say: player2 | gemini | openai | openrouter | groq | deepseek | local | custom
+	ai_model_gemini = "auto", ai_model_openai = "auto", ai_model_openrouter = "auto", ai_model_groq = "auto", ai_model_deepseek = "auto",
+	ai_model_local = "auto",                  -- auto = the first one that Ollama or LM Studio has
+	ai_url_local = "auto",                    -- auto = Ollama or LM Studio on this computer
+	ai_model_custom = "none", ai_url_custom = "https://",
 	voice_language = "en",                    -- language they speak (en = Betty's original voice)
 	subtitle_language = "en",                 -- language of the text (subtitles and chat); auto = same as the menus
 	ui_language = "en",                       -- language of the menus and the window; auto = the game's language (if a translation exists)
@@ -116,7 +121,7 @@ BETTY_AI = Betty -- visible for debugging
 -- Session: how the last game went (what loaded, which voice, which errors) in %LOCALAPPDATA%\BettyAI\session.txt, for the
 -- launcher and for bug reports. Only technical lines: nothing the player, Betty or the crew say.
 local Session = { lines = {}, nextAt = 0, keep = { "^voice", "^config", "^settings", "^window: opens", "^window: unknown", "^connected", "^could not",
-	"^no ", "^loaded", "^chat: HTTP", "^lips", "^Player2", "^saved", "^error" } }
+	"^no ", "^loaded", "^chat:", "^lips", "^Player2", "^saved", "^error" } }
 function Session.add(msg)
 	if msg:find("dropped: ", 1, true) then return end
 	for _, p in ipairs(Session.keep) do
@@ -330,6 +335,221 @@ function Betty.update()
 	end
 end
 
+------------------------------------------------------------------------------------------
+-- The AI that writes what they say: Player2, or any service with an OpenAI-style /chat/completions.
+-- Services and models differ (some refuse a parameter, or a system message in the middle): a request that is refused goes
+-- again without it, and that is remembered for that model until the game closes.
+------------------------------------------------------------------------------------------
+local AI = { restUntil = 0, rest = 0, quirks = {}, delayed = {}, found = {} }
+Betty.ai = AI
+AI.order = { "player2", "gemini", "openai", "openrouter", "groq", "deepseek", "local", "custom" }
+-- extra: little or no thinking before the answer; spare: if the usual model no longer exists
+AI.services = {
+	player2 = { name = "Player2", page = "https://player2.game" },
+	gemini = { name = "Gemini", url = "https://generativelanguage.googleapis.com/v1beta/openai", model = "gemini-3.5-flash-lite", spare = "gemini-flash-latest",
+		extra = { reasoning_effort = "minimal" }, page = "https://aistudio.google.com/apikey" },
+	openai = { name = "OpenAI", url = "https://api.openai.com/v1", model = "gpt-6-luna", extra = { reasoning_effort = "none" }, page = "https://platform.openai.com/api-keys" },
+	openrouter = { name = "OpenRouter", url = "https://openrouter.ai/api/v1", model = "openrouter/free", extra = { reasoning = { effort = "low" } }, limit = 4000,
+		page = "https://openrouter.ai/settings/keys" },
+	groq = { name = "Groq", url = "https://api.groq.com/openai/v1", model = "openai/gpt-oss-120b", extra = { reasoning_effort = "low" }, page = "https://console.groq.com/keys" },
+	deepseek = { name = "DeepSeek", url = "https://api.deepseek.com", model = "deepseek-flash", extra = { thinking = { type = "disabled" } }, page = "https://platform.deepseek.com/api_keys" },
+	["local"] = { name = "Ollama / LM Studio", extra = { reasoning_effort = "none" } },
+	custom = { name = "", extra = nil },
+}
+
+function AI.service() return AI.services[CFG.ai_service] and CFG.ai_service or "player2" end
+function AI.name(service)
+	service = service or AI.service()
+	if service ~= "custom" then return AI.services[service].name end
+	return CFG.ai_url_custom:match("^%s*https?://([^/%s]+)") or T("Other AI service")
+end
+
+-- the player's key. The dialogue key of OpenAI is apart, because the voice one may belong to a compatible service
+function AI.key(service)
+	local keys = Betty.cloud.keys()
+	if service == "openai" then return keys.openaichat or (CFG.openai_url:find("^https://api%.openai%.com") and keys.openai) or nil end
+	return keys[service]
+end
+
+local function chosen(value)   -- what the player wrote, or nil
+	value = tostring(value or ""):gsub("%s+", "")
+	return value ~= "" and value ~= "auto" and value ~= "none" and value ~= "https://" and value or nil
+end
+
+function AI.url(service)
+	local s = AI.services[service]
+	if s.url then return s.url end
+	local url = chosen(CFG["ai_url_" .. service])
+	if not url then return nil end
+	if not url:find("^https?://") then url = "http://" .. url end
+	return (url:gsub("/+$", ""):gsub("/chat/completions$", ""):gsub("^(https?://)localhost", "%1127.0.0.1"))
+end
+
+-- what is missing before the chosen service can answer, in words; nil = nothing
+function AI.problem()
+	local service = AI.service()
+	if service == "player2" then return Betty.loginState ~= "ok" and T("Player2: %s", T("not connected")) or nil end
+	if service == "custom" then
+		if not AI.url(service) then return T("Write the address of your AI service in the settings (gear button).") end
+		if not chosen(CFG.ai_model_custom) then return T("Write the name of the model of your AI service in the settings (gear button).") end
+	elseif service ~= "local" and not AI.key(service) then
+		return T("%s needs a key: save it in the settings (gear button).", AI.name(service))
+	end
+end
+function AI.ready() return AI.problem() == nil end
+-- for what they say on their own: after a "too many messages" they keep quiet for a while and leave the quota to the player
+function AI.free() return AI.ready() and getElapsedTime() >= AI.restUntil end
+
+-- one system message at the start, and the captain and the character by turns: what every service takes
+function AI.turns(list, strict)
+	local head, out, notes = {}, {}, {}
+	for _, m in ipairs(list) do
+		if m.role == "system" then
+			if #out == 0 then head[#head + 1] = m.content else notes[#notes + 1] = m.content end
+		else
+			local text = m.content
+			if m.role == "user" and #notes > 0 then
+				text = "[Notes for this turn; nobody says them aloud]\n" .. table.concat(notes, "\n") .. "\n[End of the notes]\n\n" .. text
+				notes = {}
+			end
+			local last = out[#out]
+			if last and last.role == m.role then last.content = last.content .. "\n\n" .. text
+			else out[#out + 1] = { role = m.role, content = text } end
+		end
+	end
+	for _, n in ipairs(notes) do head[#head + 1] = n end
+	if not out[1] or out[1].role ~= "user" then table.insert(out, 1, { role = "user", content = "(...)" }) end
+	local system = table.concat(head, "\n\n")
+	if system ~= "" then
+		if strict then out[1].content = system .. "\n\n" .. out[1].content
+		else table.insert(out, 1, { role = "system", content = system }) end
+	end
+	return out
+end
+
+-- Ollama and LM Studio: which one is open and what model it has
+function AI.findLocal(onDone)
+	local url, model = AI.url("local"), chosen(CFG.ai_model_local)
+	if url and model then onDone(url, model) return end
+	local tries = url and { url } or { "http://127.0.0.1:11434/v1", "http://127.0.0.1:1234/v1" }
+	if AI.found.url and (not url or url == AI.found.url) then onDone(AI.found.url, model or AI.found.model) return end
+	local function look(i)
+		if not tries[i] then onDone(nil) return end
+		httpTo("GET", tries[i] .. "/models", "Accept: application/json", "", function(status, body)
+			local ok, data = pcall(json.decode, status == 200 and body or "{}")
+			for _, m in ipairs(ok and type(data) == "table" and type(data.data) == "table" and data.data or {}) do
+				if type(m.id) == "string" and not m.id:lower():find("embed") then
+					AI.found = { url = tries[i], model = m.id }
+					log("chat: local model " .. (model or m.id))
+					onDone(tries[i], model or m.id)
+					return
+				end
+			end
+			look(i + 1)
+		end)
+	end
+	look(1)
+end
+
+local function mentions(body, words)
+	body = tostring(body):lower()
+	for _, w in ipairs(words) do if body:find(w, 1, true) then return true end end
+	return false
+end
+
+-- ask = { messages, temperature }; cb(status, body). 204 = it answered with nothing; 1 = no AI on this computer
+function AI.chat(ask, cb)
+	local service = AI.service()
+	local s = AI.services[service]
+	local again, limit = 0, s.limit
+	local function finish(status, body)
+		if status == 200 then AI.rest = 0
+		elseif status == 402 or status == 429 then
+			AI.rest = math.min(600, math.max(60, AI.rest * 2))
+			AI.restUntil = getElapsedTime() + AI.rest
+			log("chat: HTTP " .. status .. ": nobody talks on their own for " .. AI.rest .. " s")
+		end
+		cb(status, body)
+	end
+	local function read(body)
+		local ok, data = pcall(json.decode, body)
+		local c = ok and type(data) == "table" and type(data.choices) == "table" and data.choices[1]
+		local text = c and type(c.message) == "table" and c.message.content
+		return type(text) == "string" and text:gsub("^.*</think>", ""):find("%S") ~= nil, c and c.finish_reason
+	end
+	local function later(fn) AI.delayed[#AI.delayed + 1] = { at = getElapsedTime() + 1, fn = fn } end
+
+	if service == "player2" then
+		local function send()
+			http("POST", CFG.webApi .. "/chat/completions", json.encode({ messages = ask.messages, temperature = ask.temperature, stream = false }), true, function(status, body)
+				if status == 401 or status == 403 then Betty.forgetKey() end
+				if status >= 500 and again == 0 then again = 1; later(send) return end
+				if status == 200 and not read(body) then status = 204 end
+				finish(status, body)
+			end)
+		end
+		send()
+		return
+	end
+
+	local problem = AI.problem()
+	if problem then cb(401, problem) return end
+	local key = AI.key(service)
+	local function send(url, model)
+		local id = service .. " " .. model
+		AI.quirks[id] = AI.quirks[id] or {}
+		local q = AI.quirks[id]
+		local body = { model = model, messages = AI.turns(ask.messages, q.strict), stream = false, max_tokens = limit }
+		if not q.noTemperature then body.temperature = ask.temperature end
+		if not q.noExtra then for k, v in pairs(s.extra or {}) do body[k] = v end end
+		httpTo("POST", url .. "/chat/completions", "Content-Type: application/json\r\nAccept: application/json" .. (key and ("\r\nAuthorization: Bearer " .. key) or ""), json.encode(body), function(status, answer)
+			if status == 200 then
+				local good, why = read(answer)
+				if not good and why == "length" and limit and limit < 12000 then limit = 12000; send(url, model) return end   -- it spent it all thinking
+				finish(good and 200 or 204, answer)
+				return
+			end
+			answer = tostring(answer)
+			if key then answer = answer:gsub(key:gsub("%p", "%%%0"), "<key>") end
+			if status == 400 and mentions(answer, { "api key", "api_key" }) then status = 401 end   -- Gemini
+			if (status == 400 or status == 422) and again < 4 then
+				local what
+				if ask.temperature and not q.noTemperature and mentions(answer, { "temperature" }) then q.noTemperature, what = true, "no temperature"
+				elseif not q.strict and mentions(answer, { "alternate", "system role", "roles must", "parser for this template", "developer instruction" }) then q.strict, what = true, "no system message"
+				elseif s.extra and not q.noExtra then q.noExtra, what = true, "no thinking switch"
+				elseif not q.strict then q.strict, what = true, "no system message" end
+				if what then
+					again = again + 1
+					log("chat: " .. id .. " gets " .. what .. " from now on")
+					send(url, model)
+					return
+				end
+			end
+			if status == 404 and s.spare and model == s.model and not chosen(CFG["ai_model_" .. service]) then
+				log("chat: " .. model .. " no longer exists: using " .. s.spare)
+				s.model = s.spare
+				send(url, s.model)
+				return
+			end
+			if status >= 500 and again == 0 then again = 9; later(function() send(url, model) end) return end
+			if status == 0 or status == 404 then AI.found = {} end
+			finish(status, answer)
+		end)
+	end
+	if service == "local" then
+		AI.findLocal(function(url, model) if url then send(url, model) else finish(1, "") end end)
+	else
+		send(AI.url(service), chosen(CFG["ai_model_" .. service]) or s.model)
+	end
+end
+
+function AI.update()
+	local now = getElapsedTime()
+	for i = #AI.delayed, 1, -1 do
+		if now >= AI.delayed[i].at then table.remove(AI.delayed, i).fn() end
+	end
+end
+
 -- Player2 session: the key is saved in %LOCALAPPDATA%/BettyAI and from then on everything goes
 -- straight to the web API; the Player2 app only helps the first time (without it, the browser).
 --   1) saved key -> checked with /health
@@ -379,6 +599,18 @@ end
 
 -- why there was no answer, in words
 function Betty.whyNot(status)
+	local name = AI.name()
+	if status == 204 then return T("%s answered with nothing. Try again.", name) end
+	if AI.service() ~= "player2" then
+		if AI.problem() then return AI.problem() end
+		if status == 1 then return T("I cannot find a model on your computer. Open Ollama or LM Studio with one loaded, or write its address in the settings.") end
+		if status == 0 then return T("%s did not answer. Check your connection and its address.", name) end
+		if status == 401 or status == 403 then return T("%s does not accept your key (HTTP %s). Check it in the settings.", name, tostring(status)) end
+		if status == 402 then return T("Your %s account has no credit left.", name) end
+		if status == 429 then return T("%s has reached its limit of messages for now. Wait a little, or choose another model or service.", name) end
+		if status == 404 then return T("%s does not know that model or address. Check them in the settings.", name) end
+		return T("No answer from %s (HTTP %s).", name, tostring(status))
+	end
 	if status == 0 then return T("Player2 did not answer. Check your internet connection.") end
 	if status == 401 or status == 403 then return T("Player2 closed your session. Write again to connect.") end
 	if status == 402 then return T("Your Player2 account has run out of credits for now.") end
@@ -451,7 +683,8 @@ function Betty.startDevice()
 		Betty.device.nextPoll = getElapsedTime() + Betty.device.interval
 		local opened = Betty.bridge.openurl(url)
 		Betty.chatLine("Open Comms", (opened and T("I opened your browser to connect Betty to Player2") or T("Open %s in your browser", url))
-			.. T(": sign in and approve") .. (user ~= "" and T(" (code %s)", user) or "") .. T(". You only need to do this once."))
+			.. T(": sign in and approve") .. (user ~= "" and T(" (code %s)", user) or "") .. T(". You only need to do this once.")
+			.. " " .. T("Would you rather use Gemini, OpenAI, OpenRouter, a model on your own computer...? Choose it in the settings (gear button)."))
 	end)
 end
 
@@ -764,8 +997,7 @@ Betty.wrongLanguage = wrongLanguage
 local function toVoiceLanguage(text, onDone)
 	local ask = "Translate this line, said aloud by a character of X4: Foundations, into " .. lang(CFG.voice_language).name ..
 		": natural and faithful, same tone. Keep names of people, ships, sectors, stations and factions as written. Write only the translation.\n\n" .. text
-	http("POST", CFG.webApi .. "/chat/completions",
-		json.encode({ messages = { { role = "user", content = ask } }, stream = false, temperature = 0.2 }), true, function(status, body)
+	AI.chat({ messages = { { role = "user", content = ask } }, temperature = 0.2 }, function(status, body)
 		local ok, data = pcall(json.decode, body)
 		local out = ok and type(data) == "table" and data.choices and data.choices[1] and data.choices[1].message and data.choices[1].message.content
 		if status == 200 and type(out) == "string" and out:find("%S") then
@@ -918,10 +1150,7 @@ function Betty.ask(userText, onReply, who, thread)
 	if direction then messages[#messages + 1] = { role = "system", content = direction .. (who and who.note or "") } end
 	messages[#messages + 1] = { role = "user", content = userText }
 
-	http("POST", CFG.webApi .. "/chat/completions", json.encode({ messages = messages, stream = false }), true, function(status, body)
-		if status == 401 or status == 403 then
-			Betty.forgetKey()
-		end
+	AI.chat({ messages = messages }, function(status, body)
 		local ok, data = pcall(json.decode, body)
 		local reply = ok and type(data) == "table" and data.choices and data.choices[1]
 			and data.choices[1].message and data.choices[1].message.content
@@ -965,8 +1194,7 @@ function Betty.translate(sentences, onDone)
 		". " .. (lang(subLang()).subs or "") .. " Names that are already written in " .. to .. " stay exactly as written. Never translate the name of a person. " ..
 		"Keep the numbers, one line each, and write nothing else.\n\n" .. table.concat(list, "\n")
 	local t0 = getElapsedTime()
-	http("POST", CFG.webApi .. "/chat/completions",
-		json.encode({ messages = { { role = "user", content = ask } }, stream = false, temperature = 0.2 }), true, function(status, body)
+	AI.chat({ messages = { { role = "user", content = ask } }, temperature = 0.2 }, function(status, body)
 		local ok, data = pcall(json.decode, body)
 		local text = ok and type(data) == "table" and data.choices and data.choices[1]
 			and data.choices[1].message and data.choices[1].message.content
@@ -2058,7 +2286,7 @@ function Crew.profile(m, onDone)
 		"Facts that must not change: " .. facts .. "\nWrite in English, at most 90 words, as compact notes: home (a faction or kind of place of their race), " ..
 		"family, one defining memory, a habit or quirk, a personal goal, their opinion of other races or factions, and the rhythm of their speech (no catchphrase, no fixed sayings). Give them one contradiction or flaw. " ..
 		"Do not invent events of the current game, famous characters or the player's past. Notes only, no introduction."
-	http("POST", CFG.webApi .. "/chat/completions", json.encode({ messages = { { role = "user", content = ask } }, stream = false }), true, function(status, body)
+	AI.chat({ messages = { { role = "user", content = ask } } }, function(status, body)
 		local ok, data = pcall(json.decode, body)
 		local text = ok and type(data) == "table" and data.choices and data.choices[1] and data.choices[1].message and data.choices[1].message.content
 		if status == 200 and type(text) == "string" and text:find("%S") then
@@ -2375,7 +2603,7 @@ function Story.remember()
 		"Notes until now: " .. (Story.notes() or "(none)") .. "\n" .. (Betty.missionInfo() or "") .. "\nNew dialogue:\n" .. (transcript(#Story.lines - Story.unsaved + 1, false, 8000) or "")
 	local many = Story.unsaved
 	Story.busy = true
-	http("POST", CFG.webApi .. "/chat/completions", json.encode({ messages = { { role = "user", content = ask } }, stream = false }), true, function(status, body)
+	AI.chat({ messages = { { role = "user", content = ask } } }, function(status, body)
 		Story.busy = false
 		Story.retryAt = getElapsedTime() + 60
 		local ok, data = pcall(json.decode, body)
@@ -2431,7 +2659,7 @@ function Story.update()
 			Betty.onGameEvent(nil, "dialogue|2|A mission conversation has just ended (it is in the mission dialogue)")
 		end
 	end
-	if Story.unsaved >= 2 and age > 10 and not Story.busy and now >= (Story.retryAt or 0) and Betty.loginState == "ok" then Story.remember() end
+	if Story.unsaved >= 2 and age > 10 and not Story.busy and now >= (Story.retryAt or 0) and AI.free() then Story.remember() end
 end
 
 ------------------------------------------------------------------------------------------
@@ -2460,7 +2688,7 @@ function Betty.onGameEvent(_, param)
 	table.insert(Betty.recent, { t = now, text = text, kind = kind, danger = (prio == 3) or nil })
 	while #Betty.recent > 15 do table.remove(Betty.recent, 1) end
 	log("event: " .. kind .. " (" .. prio .. ") " .. text)
-	if not CFG.reactions or Betty.loginState ~= "ok" or prio < 1 then return end
+	if not CFG.reactions or not AI.free() or prio < 1 then return end
 	if prio < 3 and now - (React.lastKind[kind] or -1000) < COOLDOWN[prio] then return end
 	if prio == 1 and math.random() > (CHANCE[CFG.reactivity] or 0.5) then return end
 	React.pending[#React.pending + 1] = { kind = kind, prio = prio, text = text, t = now }
@@ -2498,7 +2726,7 @@ function React.unblock()
 end
 
 function React.update()
-	if React.busy or Betty.loginState ~= "ok" then return end
+	if React.busy or not AI.free() then return end
 	local now = getElapsedTime()
 	if GameTalk.active() then
 		-- no comments while the game is talking; old warnings are forgotten
@@ -2667,7 +2895,7 @@ function Scene.write(cast, withBetty, topic)
 		"Never invent game events, enemies, ships or repairs. No narration, stage directions, markdown or long dashes.\n" ..
 		"Format, one line per turn and nothing else:\n<Name>: <what they say, in " .. L .. ">" ..
 		(bilingual() and ("\nSUBS: <the same line translated into " .. lang(subLang()).name .. ", natural and faithful>" .. (lang(subLang()).subs and ("\nAbout SUBS: " .. lang(subLang()).subs) or "")) or "")
-	http("POST", CFG.webApi .. "/chat/completions", json.encode({ messages = { { role = "user", content = prompt } }, stream = false }), true, function(status, body)
+	AI.chat({ messages = { { role = "user", content = prompt } } }, function(status, body)
 		Scene.busy = false
 		local ok, data = pcall(json.decode, body)
 		local text = ok and type(data) == "table" and data.choices and data.choices[1] and data.choices[1].message and data.choices[1].message.content
@@ -2792,7 +3020,7 @@ function Betty.handlePlayerText(text, target)
 		Betty.say("All systems nominal, Commander. This is my own voice, and the subtitles below are translated live.", nil, { thread = thread })
 		return
 	end
-	if topic and Betty.loginState == "ok" then
+	if topic and AI.ready() then
 		if Scene.busy then return end
 		topic = text:gsub("^%s*%S+%s*", ""):gsub("^[Ss]obre%s+", ""):gsub("^[Aa]bout%s+", "")
 		withContext(function()
@@ -2857,8 +3085,10 @@ function Betty.handlePlayerText(text, target)
 			end, nil, thread)
 		end)
 	end
-	if Betty.loginState == "ok" then
+	if AI.ready() then
 		go()
+	elseif AI.service() ~= "player2" then
+		Betty.chatLine("Open Comms", AI.problem(), thread)
 	else
 		Betty.login(function(ok)
 			if ok then go() elseif Betty.loginState ~= "waiting" then
@@ -3065,7 +3295,7 @@ function Win.step(by)
 end
 
 function Win.letThemChat()
-	if Scene.busy or Betty.loginState ~= "ok" then return end
+	if Scene.busy or not AI.ready() then return end
 	Win.wait("all", T("The crew"))
 	withContext(function() if #Crew.list > 0 and Crew.aboard then Scene.start(nil, true) else Win.wait("all") end end)
 	Win.activate = true
@@ -3230,17 +3460,53 @@ local function keyChoices()
 	return out
 end
 
+function AI.about()
+	local s = AI.service()
+	if s == "player2" then return T("Free to start and no key to copy: write to Betty and approve it in your browser. The model is chosen on Player2's website.") end
+	if s == "gemini" then return T("Google. Its key has a free tier.") end
+	if s == "openrouter" then return T("Hundreds of models with one key, some of them free. With auto it uses a free one: they are limited to a few messages a day.") end
+	if s == "openai" or s == "deepseek" then return T("Pay as you go, with your own account.") end
+	if s == "groq" then return T("Very fast. Its key has a free plan with limits.") end
+	if s == "local" then return T("Free and without internet. The model shares the graphics card with X4: better a small one that answers directly.") end
+	return T("Any service with an OpenAI-style address: Mistral, xAI, a server of your own...")
+end
+
+-- only the rows of the chosen service
+function AI.settings()
+	local service = AI.service()
+	local s, out = AI.services[service], {}
+	if service == "player2" then return out end
+	if service == "local" or service == "custom" then
+		out[1] = { key = "ai_url_" .. service, label = T("Address of the AI"), kind = "text", max = 200,
+			note = service == "local" and T("auto = looks for Ollama and LM Studio.") or T("For example: https://api.mistral.ai/v1") }
+	end
+	if service ~= "local" then
+		out[#out + 1] = { secret = service == "openai" and "openaichat" or service, label = T("%s key", AI.name(service)) }
+		if s.page then out[#out + 1] = { button = T("Get a key (opens your browser)"), open = s.page } end
+	end
+	out[#out + 1] = { key = "ai_model_" .. service, label = T("Model"), kind = "text", max = 100,
+		note = s.model and T("auto = %s", s.model) or service == "local" and T("auto = the first one it has.") or nil }
+	return out
+end
+
 -- what the settings screen shows, section by section
 function Settings.layout()
 	local ui = { { "auto", T("Game language") } }
 	for code, name in pairs(Lang.available) do ui[#ui + 1] = { code, name } end
 	table.sort(ui, function(a, b) return a[1] == "auto" or (b[1] ~= "auto" and a[2] < b[2]) end)
-	return {
+	local all = {
 		{ section = T("Language") },
 		{ key = "voice_language", label = T("Voice: what they say"), kind = "choice", options = langChoices(false),
 			note = T("English uses Betty's original voice.") },
 		{ key = "subtitle_language", label = T("Text: subtitles and chat"), kind = "choice", options = langChoices(true) },
 		{ key = "ui_language", label = T("Menus: this window"), kind = "choice", options = ui },
+		{ section = T("Artificial intelligence") },
+		{ key = "ai_service", label = T("Who writes what they say"), kind = "choice", options = {
+			{ "player2", T("Player2 (recommended to start)") }, { "gemini", "Gemini" }, { "openai", "OpenAI" }, { "openrouter", "OpenRouter" }, { "groq", "Groq" }, { "deepseek", "DeepSeek" },
+			{ "local", T("On my computer (Ollama, LM Studio)") }, { "custom", T("Other, compatible with OpenAI") } }, note = AI.about() },
+	}
+	for _, it in ipairs(AI.settings()) do all[#all + 1] = it end
+	for _, it in ipairs({
 		{ section = T("Betty") },
 		{ key = "reactions", label = T("Reacts to what happens"), kind = "bool" },
 		{ key = "reactivity", label = T("How much she comments"), kind = "choice",
@@ -3270,7 +3536,8 @@ function Settings.layout()
 		{ key = "chat_key", label = T("Key for this window"), kind = "choice", options = keyChoices() },
 		{ key = "chat_start", label = T("When the window opens, talk to"), kind = "choice", options = { { "ship", T("The ship (Betty)") }, { "last", T("The last conversation") } } },
 		{ key = "chat_echo", label = T("Also copy lines to the game chat"), kind = "bool" },
-	}
+	}) do all[#all + 1] = it end
+	return all
 end
 
 function Settings.value(key) return CFG[key] end
@@ -3284,8 +3551,15 @@ function Settings.save()
 	for _, key in ipairs({ "betty_voice", "python", "omnivoice_python", "elevenlabs_model", "pocket_quality", "pocket_steps", "window_layer" }) do
 		if CFG[key] ~= (Settings.base or {})[key] then out[#out + 1] = key .. " = " .. tostring(CFG[key]) end
 	end
+	local shown = {}
 	for _, it in ipairs(Settings.layout()) do
-		if it.key then out[#out + 1] = it.key .. " = " .. tostring(CFG[it.key]):gsub("[\r\n]+", " ") end
+		if it.key then shown[it.key] = true; out[#out + 1] = it.key .. " = " .. tostring(CFG[it.key]):gsub("[\r\n]+", " ") end
+	end
+	-- those of the AI services that are not in use now
+	for _, service in ipairs(AI.order) do
+		for _, key in ipairs({ "ai_model_" .. service, "ai_url_" .. service }) do
+			if CFG[key] and not shown[key] and CFG[key] ~= (Settings.base or {})[key] then out[#out + 1] = key .. " = " .. tostring(CFG[key]) end
+		end
 	end
 	local text = table.concat(out, "\n") .. "\n"
 	local ok = Betty.bridge.writefile(f, text)
@@ -3298,6 +3572,9 @@ function Settings.apply(key)
 	if key == "ui_language" or key == "subtitle_language" then Lang.apply()
 	elseif key:find("^openai") then Cloud.lists.openai, Cast.auto.openai = nil, nil
 	elseif key == "voice_engine" or key == "betty_voice" then Cloud.prepare()
+	elseif key:find("^ai_") then
+		AI.found, AI.restUntil, AI.rest = {}, 0, 0
+		if AI.service() == "player2" and Betty.loginState == "idle" then Betty.login(nil, false) end
 	elseif key == "chat_key" then Win.vk = Betty.bridge.key and keyCode(CFG.chat_key) end
 	for _, it in ipairs(Settings.layout()) do
 		if it.key == key and it.restart then Settings.restartNote = true end
@@ -3311,7 +3588,7 @@ function Settings.set(key, value)
 	elseif type(old) == "boolean" then value = value and true or false end
 	if value == old then return end
 	CFG[key] = value
-	log("settings: " .. key .. " = " .. ((key == "betty_personality" or key == "openai_url") and "(changed)" or tostring(value)))   -- what the player wrote stays out of the log
+	log("settings: " .. key .. " = " .. ((key == "betty_personality" or key:find("_url")) and "(changed)" or tostring(value)))   -- what the player wrote stays out of the log
 	Settings.save()
 	Settings.apply(key)
 end
@@ -3360,7 +3637,7 @@ function Win.displaySettings()
 		elseif it.button then
 			row = t:addRow(true, {})
 			row[2]:setColSpan(2):createButton({ height = Helper.standardButtonHeight }):setText(it.button, { halign = "center" })
-			row[2].handlers.onClick = function() Win.mode = it.mode; Win.display() end
+			row[2].handlers.onClick = function() if it.open then Betty.bridge.openurl(it.open) else Win.mode = it.mode; Win.display() end end
 		elseif it.secret then
 			row = t:addRow(true, {})
 			row[1]:createText(it.label, { wordwrap = true })
@@ -3401,7 +3678,7 @@ function Win.displaySettings()
 		end
 	end
 	row = t:addRow(false, {})
-	row[1]:setColSpan(3):createText(T("Player2: %s", Betty.loginState == "ok" and T("connected") or T("not connected")) ..
+	row[1]:setColSpan(3):createText((AI.service() == "player2" and T("Player2: %s", Betty.loginState == "ok" and T("connected") or T("not connected")) or AI.problem() or T("AI: %s", AI.name())) ..
 		(Settings.restartNote and ("   " .. T("* applies after reloading the game or save")) or ""), { color = Color["text_inactive"], wordwrap = true })
 	row = t:addRow(true, {})
 	row[1]:createButton({ height = Helper.standardButtonHeight }):setText(T("Forget all conversations"), { halign = "center" })
@@ -3576,7 +3853,7 @@ end
 -- Start
 ------------------------------------------------------------------------------------------
 local STEPS = {
-	{ "answers", function() Betty.update() end }, { "memory", function() Memory.update() end }, { "session", function() Session.update() end },
+	{ "answers", function() Betty.update(); AI.update() end }, { "memory", function() Memory.update() end }, { "session", function() Session.update() end },
 	{ "settings", function() Settings.watch() end }, { "login", function() Betty.pollDevice() end }, { "voice", function() Voice.update() end },
 	{ "speech", function() Speech.update() end },
 	{ "chat", function() if not Betty.chatHooked then Betty.chatHooked = Betty.hookChat() end end },
@@ -3707,7 +3984,7 @@ local function init()
 	log("loaded")
 	Voice.dir = Betty.bridge.tempdir()
 	Cloud.prepare()
-	Betty.login(nil, false)
+	if AI.service() == "player2" or loadKey() then Betty.login(nil, false) end   -- with another AI, only for Player2's voices
 end
 
 init()

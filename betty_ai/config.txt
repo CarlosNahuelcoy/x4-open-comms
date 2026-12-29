@@ -14,6 +14,23 @@ ui_language = en
 # If it differs from the spoken language, the AI translates every line.
 subtitle_language = en
 
+# The AI that writes what they say: player2 | gemini | openai | openrouter | groq | deepseek | local (Ollama, LM Studio) | custom
+# The keys are not written here: gear button in the game, or the launcher.
+ai_service = player2
+
+# Model of each one. auto = the usual one
+ai_model_gemini = auto
+ai_model_openai = auto
+ai_model_openrouter = auto
+ai_model_groq = auto
+ai_model_deepseek = auto
+ai_model_local = auto
+ai_model_custom = none
+
+# Addresses. local: auto = looks for Ollama and LM Studio. custom: any service compatible with OpenAI, for example https://api.mistral.ai/v1
+ai_url_local = auto
+ai_url_custom = https://
+
 # Voices: native (the game's own voices, cloned on your computer) | player2 | elevenlabs | openai (or compatible) | none
 # Each character can also have a voice of their own: gear button, "Voice of each character".
 voice_engine = native

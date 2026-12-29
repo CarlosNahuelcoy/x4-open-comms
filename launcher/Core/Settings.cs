@@ -15,7 +15,7 @@ namespace OpenComms
 
     class Setting
     {
-        public Kind Kind; public string Key, Label, Note; public string[][] Options; public int Max = 400;
+        public Kind Kind; public string Key, Label, Note, Page; public string[][] Options; public int Max = 400;
         public Func<bool> Shown = () => true;
     }
 
@@ -61,6 +61,9 @@ namespace OpenComms
                 C("voice_language", T("Voice: what they say", "Voz: lo que dicen"), Languages, T("English uses Betty's original voice.", "En inglés se usa la voz original de Betty.")),
                 C("subtitle_language", T("Text: subtitles and chat", "Texto: subtítulos y chat"), new[] { O("auto", T("Same as the menus", "Igual que los menús")) }.Concat(Languages).ToArray()),
                 C("ui_language", T("Menus: the window in the game", "Menús: la ventana del juego"), new[] { O("auto", T("Game language", "Idioma del juego")), O("en", "English"), O("es", "Español") }),
+                S(T("Artificial intelligence", "Inteligencia artificial")),
+                C("ai_service", T("Who writes what they say", "Quién escribe lo que dicen"), new[] { O("player2", T("Player2 (recommended to start)", "Player2 (recomendado para empezar)")), O("gemini", "Gemini"), O("openai", "OpenAI"), O("openrouter", "OpenRouter"), O("groq", "Groq"), O("deepseek", "DeepSeek"),
+                    O("local", T("On my computer (Ollama, LM Studio)", "En mi computadora (Ollama, LM Studio)")), O("custom", T("Other, compatible with OpenAI", "Otro, compatible con OpenAI")) }, About(Ai.Now.Id)),
                 S(T("Voice", "Voz")),
                 C("voice_engine", T("Voices", "Voces"), new[] { O("native", T("The game's own voices, cloned", "Las del propio juego, clonadas")), O("player2", "Player2"), O("elevenlabs", "ElevenLabs"), O("openai", T("OpenAI or compatible", "OpenAI o compatible")), O("none", T("No voice (subtitles only)", "Sin voz (solo subtítulos)")) },
                     T("Pocket and OmniVoice are free and run on your computer. Online voices use your own account and may cost money.", "Pocket y OmniVoice son gratis y funcionan en tu PC. Las voces en línea usan tu propia cuenta y pueden costar dinero.")),
@@ -86,8 +89,26 @@ namespace OpenComms
                 C("chat_start", T("When the window opens, talk to", "Al abrir la ventana, hablar con"), new[] { O("ship", T("The ship (Betty)", "La nave (Betty)")), O("last", T("The last conversation", "La última conversación")) }),
                 B("chat_echo", T("Also copy lines to the game chat", "Copiar también las frases al chat del juego")),
             };
+            // the rows of the AI service: only those of the chosen one are shown
+            int at = list.FindIndex(x => x.Key == "ai_service") + 1;
+            foreach (var service in Ai.All.Where(x => x.Id != "player2"))
+            {
+                var ai = service; var rows = new List<Setting>();
+                if (ai.Url == null) rows.Add(X("ai_url_" + ai.Id, T("Address of the AI", "Dirección de la IA"), 200, ai.Id == "local" ? T("auto = looks for Ollama and LM Studio.", "auto = busca Ollama y LM Studio.") : T("For example: https://api.mistral.ai/v1", "Por ejemplo: https://api.mistral.ai/v1")));
+                if (ai.Id != "local") { var k = K(Ai.KeyName(ai.Id), T("{0} key", "Clave de {0}", Ai.Title(ai))); k.Page = ai.Page; rows.Add(k); }
+                rows.Add(X("ai_model_" + ai.Id, T("Model", "Modelo"), 100, ai.Model != null ? "auto = " + ai.Model : ai.Id == "local" ? T("auto = the first one it has.", "auto = el primero que tenga.") : null));
+                foreach (var r in rows) { r.Shown = () => Ai.Now == ai; list.Insert(at++, r); }
+            }
             return list;
         }
+        public static string About(string s) =>
+            s == "player2" ? T("Free to start and no key to copy: connect it in Get ready. The model is chosen on Player2's website.", "Gratis para empezar y sin clave que copiar: conéctalo en Preparar. El modelo se elige en la web de Player2.")
+            : s == "gemini" ? T("Google. Its key has a free tier.", "De Google. Su clave tiene un nivel gratuito.")
+            : s == "openrouter" ? T("Hundreds of models with one key, some of them free. With auto it uses a free one: they are limited to a few messages a day.", "Cientos de modelos con una sola clave, algunos gratis. Con auto usa uno gratuito: tienen un límite de pocos mensajes al día.")
+            : s == "openai" || s == "deepseek" ? T("Pay as you go, with your own account.", "Pagas lo que usas, con tu propia cuenta.")
+            : s == "groq" ? T("Very fast. Its key has a free plan with limits.", "Muy rápido. Su clave tiene un plan gratuito con límites.")
+            : s == "local" ? T("Free and without internet. The model shares the graphics card with X4: better a small one that answers directly.", "Gratis y sin internet. El modelo comparte la tarjeta gráfica con X4: mejor uno pequeño que responda directamente.")
+            : T("Any service with an OpenAI-style address: Mistral, xAI, a server of your own...", "Cualquier servicio con una dirección al estilo de OpenAI: Mistral, xAI, un servidor propio...");
 
         // ---- the player's own keys: only their file, never the report
         static string KeyFile => Paths.InData("api_keys.txt");

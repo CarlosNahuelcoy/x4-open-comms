@@ -19,8 +19,24 @@ Talk to Betty, your ship's computer, and to the crew aboard. They know what is g
 | | |
 |---|---|
 | X4: Foundations 9.00 | with *Protected UI Mode* off (in the Extension Settings menu; the game also asks you), because the mod uses a DLL |
-| A Player2 account | it is the AI that writes what they say. The first time you talk, your browser opens so you can approve it. The desktop app is not needed |
+| An AI to write what they say | [Player2](https://player2.game) is the recommended one to start, and free. You can also use Gemini, OpenAI, OpenRouter and others: see below |
 | A voice (optional) | see below |
+
+## Which AI writes the dialogue
+
+Choose it in the settings (gear button, or the launcher), under *Artificial intelligence*. You can change it at any time.
+
+| | Cost | How |
+|---|---|---|
+| **[Player2](https://player2.game)** | free models, plus free credits every day for the better ones | **recommended to start**. No key: the first time you talk, your browser opens so you can approve it. The desktop app is not needed. The model is chosen on its website |
+| **[Gemini](https://aistudio.google.com/apikey)** | its key has a free tier | paste your key |
+| **[Groq](https://console.groq.com/keys)** | its key has a free plan with limits | paste your key. Very fast |
+| **[OpenRouter](https://openrouter.ai/settings/keys)** | some models are free, with a few messages a day; the rest, pay as you go | paste your key. Hundreds of models |
+| **[OpenAI](https://platform.openai.com/api-keys)**, **[DeepSeek](https://platform.deepseek.com/api_keys)** | pay as you go | paste your key |
+| **Ollama, LM Studio** | free, on your computer | open it with a model loaded. The mod finds it. It shares the graphics card with X4: a small model that answers directly works best |
+| **Any other compatible with OpenAI** | | write its address, its key and the name of the model |
+
+Every service comes with a model already chosen (*auto*); write another name in *Model* if you prefer it. If you run out of free messages, Betty and the crew stop talking on their own for a while, so that what is left is for you.
 
 ## Voices
 
@@ -86,7 +102,7 @@ You do not have to trust it: its whole source code is `src\llm_bridge.c`, one fi
 
 ## Privacy
 
-- What you write, and a description of the situation of your ship, goes to Player2 to get an answer. With online voices, the text they say goes to that service too. Nothing goes anywhere else and the mod has no statistics.
+- What you write, and a description of the situation of your ship, goes to the AI service you chose to get an answer (with Ollama or LM Studio it does not leave your computer). Each service has its own terms; some free plans may use the messages to improve their models. With online voices, the text they say goes to that service too. Nothing goes anywhere else and the mod has no statistics.
 - `session.txt`, in the folder below, has the technical notes of your last game (what loaded, errors). It stays on your computer.
 - Conversations, settings and keys are in `%LOCALAPPDATA%\BettyAI`. Your keys are in `player2_session.txt` and `api_keys.txt`: **do not share those two files**. They are never written to the game's log.
 
@@ -97,6 +113,7 @@ Start the game with `-logfile open_comms.log` and look for `[BETTY_AI]` in `Docu
 | | |
 |---|---|
 | F11 does nothing | the mod is not enabled, or *Protected UI Mode* is on |
+| "... does not accept your key" | copy the key again, whole, in the settings. A ChatGPT or Gemini subscription is not an API key |
 | No voice | the log says which engine it found. `install.bat -DetectOnly` does too |
 | "Pocket TTS cannot clone..." | the Hugging Face part of step 5 in [INSTALL.md](INSTALL.md) |
 | The crew's mouths do not move | run `extensions\betty_ai\lips\make_lips.bat` with the game closed |

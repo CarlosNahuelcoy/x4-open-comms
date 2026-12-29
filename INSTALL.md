@@ -29,7 +29,11 @@ With the game closed, double-click `make_lips.bat` in `X4 Foundations\extensions
 
 ## 4. Connect the AI
 
-Load your game, press **F11** and write something to Betty. The first time, your browser opens so that you can approve the mod in Player2, the AI that writes what they say (a free account is enough to try; its desktop app is not needed).
+An AI writes what they say, and you choose which one.
+
+**Player2 (recommended to start).** Load your game, press **F11** and write something to Betty. The first time, your browser opens so that you can approve the mod; if you have no account, you can make one for free at https://player2.game. It has free models that are enough to try the mod, and free credits every day. Its desktop app is not needed.
+
+**Another one.** F11, gear button, *Artificial intelligence*: Gemini, OpenAI, OpenRouter, Groq, DeepSeek, Ollama or LM Studio on your computer, or any other compatible with OpenAI. *Get a key* opens the right page; copy the key, paste it and that is all.
 
 She already answers in text. What is missing is the voice.
 

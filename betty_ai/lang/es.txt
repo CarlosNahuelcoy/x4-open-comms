@@ -295,3 +295,73 @@ en: Your Player2 account has run out of credits for now.
 es: Tu cuenta de Player2 se quedó sin créditos por ahora.
 en: Player2 is getting too many messages from your account. Wait a moment.
 es: Player2 está recibiendo demasiados mensajes de tu cuenta. Espera un momento.
+
+# --- Which AI writes the dialogue
+en: %s answered with nothing. Try again.
+es: %s respondió vacío. Inténtalo de nuevo.
+en: I cannot find a model on your computer. Open Ollama or LM Studio with one loaded, or write its address in the settings.
+es: No encuentro un modelo en tu computadora. Abre Ollama o LM Studio con uno cargado, o escribe su dirección en los ajustes.
+en: %s did not answer. Check your connection and its address.
+es: %s no respondió. Revisa tu conexión y su dirección.
+en: %s does not accept your key (HTTP %s). Check it in the settings.
+es: %s no acepta tu clave (HTTP %s). Revísala en los ajustes.
+en: Your %s account has no credit left.
+es: Tu cuenta de %s se quedó sin crédito.
+en: %s has reached its limit of messages for now. Wait a little, or choose another model or service.
+es: %s llegó a su límite de mensajes por ahora. Espera un poco, o elige otro modelo o servicio.
+en: %s does not know that model or address. Check them in the settings.
+es: %s no reconoce ese modelo o esa dirección. Revísalos en los ajustes.
+en: No answer from %s (HTTP %s).
+es: Sin respuesta de %s (HTTP %s).
+en: Would you rather use Gemini, OpenAI, OpenRouter, a model on your own computer...? Choose it in the settings (gear button).
+es: ¿Prefieres usar Gemini, OpenAI, OpenRouter, un modelo en tu propia computadora...? Elígelo en los ajustes (engranaje).
+en: Other AI service
+es: Otro servicio de IA
+en: Write the address of your AI service in the settings (gear button).
+es: Escribe la dirección de tu servicio de IA en los ajustes (engranaje).
+en: Write the name of the model of your AI service in the settings (gear button).
+es: Escribe el nombre del modelo de tu servicio de IA en los ajustes (engranaje).
+en: %s needs a key: save it in the settings (gear button).
+es: %s necesita una clave: guárdala en los ajustes (engranaje).
+en: Artificial intelligence
+es: Inteligencia artificial
+en: Who writes what they say
+es: Quién escribe lo que dicen
+en: Player2 (recommended to start)
+es: Player2 (recomendado para empezar)
+en: On my computer (Ollama, LM Studio)
+es: En mi computadora (Ollama, LM Studio)
+en: Other, compatible with OpenAI
+es: Otro, compatible con OpenAI
+en: Free to start and no key to copy: write to Betty and approve it in your browser. The model is chosen on Player2's website.
+es: Gratis para empezar y sin clave que copiar: escríbele a Betty y apruébalo en tu navegador. El modelo se elige en la web de Player2.
+en: Google. Its key has a free tier.
+es: De Google. Su clave tiene un nivel gratuito.
+en: Hundreds of models with one key, some of them free. With auto it uses a free one: they are limited to a few messages a day.
+es: Cientos de modelos con una sola clave, algunos gratis. Con auto usa uno gratuito: tienen un límite de pocos mensajes al día.
+en: Pay as you go, with your own account.
+es: Pagas lo que usas, con tu propia cuenta.
+en: Very fast. Its key has a free plan with limits.
+es: Muy rápido. Su clave tiene un plan gratuito con límites.
+en: Free and without internet. The model shares the graphics card with X4: better a small one that answers directly.
+es: Gratis y sin internet. El modelo comparte la tarjeta gráfica con X4: mejor uno pequeño que responda directamente.
+en: Any service with an OpenAI-style address: Mistral, xAI, a server of your own...
+es: Cualquier servicio con una dirección al estilo de OpenAI: Mistral, xAI, un servidor propio...
+en: Address of the AI
+es: Dirección de la IA
+en: auto = looks for Ollama and LM Studio.
+es: auto = busca Ollama y LM Studio.
+en: For example: https://api.mistral.ai/v1
+es: Por ejemplo: https://api.mistral.ai/v1
+en: %s key
+es: Clave de %s
+en: Get a key (opens your browser)
+es: Conseguir una clave (abre tu navegador)
+en: Model
+es: Modelo
+en: auto = %s
+es: auto = %s
+en: auto = the first one it has.
+es: auto = el primero que tenga.
+en: AI: %s
+es: IA: %s
