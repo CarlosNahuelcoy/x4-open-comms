@@ -102,7 +102,7 @@ You do not have to trust it: its whole source code is `src\llm_bridge.c`, one fi
 
 ## Privacy
 
-- What you write, and a description of the situation of your ship, goes to the AI service you chose to get an answer (with Ollama or LM Studio it does not leave your computer). Each service has its own terms; some free plans may use the messages to improve their models. With online voices, the text they say goes to that service too. Nothing goes anywhere else and the mod has no statistics.
+- What you write, and a description of the situation of your ship, goes to the AI service you chose to get an answer (with Ollama or LM Studio it does not leave your computer). Each service has its own terms; some free plans may use the messages to improve their models. With online voices, the text they say goes to that service too. Nothing goes anywhere else. While you use Player2, the mod also tells Player2 once a minute that it is in use, which is how Player2 measures play time; it does not do that with any other service.
 - `session.txt`, in the folder below, has the technical notes of your last game (what loaded, errors). It stays on your computer.
 - Conversations, settings and keys are in `%LOCALAPPDATA%\BettyAI`. Your keys are in `player2_session.txt` and `api_keys.txt`: **do not share those two files**. They are never written to the game's log.
 

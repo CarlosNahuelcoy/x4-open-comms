@@ -543,6 +543,18 @@ function AI.chat(ask, cb)
 	end
 end
 
+-- Player2 measures how long a game is played with a call to /health every minute. Only while Player2 is what the player uses.
+function AI.beat()
+	local now = getElapsedTime()
+	if now < (AI.nextBeat or 0) or Betty.loginState ~= "ok" then return end
+	if AI.service() ~= "player2" and CFG.voice_engine ~= "player2" then return end
+	AI.nextBeat = now + 60
+	http("GET", CFG.webApi .. "/health", nil, true, function(status)
+		if status ~= AI.lastBeat then log("Player2 play time: HTTP " .. tostring(status)) end
+		AI.lastBeat = status
+	end)
+end
+
 function AI.update()
 	local now = getElapsedTime()
 	for i = #AI.delayed, 1, -1 do
@@ -3853,7 +3865,7 @@ end
 -- Start
 ------------------------------------------------------------------------------------------
 local STEPS = {
-	{ "answers", function() Betty.update(); AI.update() end }, { "memory", function() Memory.update() end }, { "session", function() Session.update() end },
+	{ "answers", function() Betty.update(); AI.update(); AI.beat() end }, { "memory", function() Memory.update() end }, { "session", function() Session.update() end },
 	{ "settings", function() Settings.watch() end }, { "login", function() Betty.pollDevice() end }, { "voice", function() Voice.update() end },
 	{ "speech", function() Speech.update() end },
 	{ "chat", function() if not Betty.chatHooked then Betty.chatHooked = Betty.hookChat() end end },
