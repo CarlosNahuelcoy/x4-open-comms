@@ -365,3 +365,6 @@ en: auto = the first one it has.
 es: auto = el primero que tenga.
 en: AI: %s
 es: IA: %s
+
+en: Pocket TTS and Player2 have no voices in %s. Use OmniVoice, ElevenLabs or OpenAI voices, or another voice language. Until then, only subtitles.
+es: Pocket TTS y Player2 no tienen voces en %s. Usa OmniVoice, ElevenLabs o las voces de OpenAI, u otro idioma de voz. Mientras tanto, solo subtítulos.

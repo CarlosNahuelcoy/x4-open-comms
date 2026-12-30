@@ -10,7 +10,7 @@
     <AssemblyName>OpenCommsLauncher</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>icon.ico</ApplicationIcon>
-    <Version>1.1.1</Version>
+    <Version>1.1.2</Version>
     <Product>Open Comms Launcher</Product>
     <Company>Gerik Uylerk</Company>
     <Authors>Gerik Uylerk</Authors>

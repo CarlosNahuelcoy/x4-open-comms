@@ -100,6 +100,8 @@ local LANG = {
 	fr = { name = "French", native = "Français", p2 = "french", p2code = "fr_FR" },
 	it = { name = "Italian", native = "Italiano", p2 = "italian", p2code = "it_IT" },
 	pt = { name = "Portuguese", native = "Português", p2 = "portuguese", p2code = "pt_BR" },
+	-- without: kinds of voices that do not speak it (they would read it with the sounds of another language)
+	ru = { name = "Russian", native = "Русский", p2 = "russian", p2code = "ru_RU", without = { pocket = true, player2 = true } },
 }
 local function lang(code) return LANG[code] or LANG.en end
 
@@ -884,7 +886,7 @@ function Betty.runActions(list)
 			local ok, good, msg = pcall(fn)
 			if not ok then good, msg = false, "error: " .. tostring(good) end
 			log("order " .. a .. ": " .. tostring(msg))
-			Betty.chatLine("Open Comms", T(good and "Done: %s" or "Could not do it: %s", tostring(msg)))
+			Betty.chatLine("Open Comms", T(good and "Done: %s" or "Could not do it: %s", tostring(msg)), "ship")
 			table.insert(Betty.recent, { t = getElapsedTime(), text = (good and "Betty executed the order " or "The order failed, ") .. a .. ": " .. tostring(msg) })
 			if not good then failed = tostring(msg) end
 		end
@@ -1331,13 +1333,31 @@ function Detect.python(engine)
 	return python
 end
 
+-- the chosen language is not spoken by this kind of voice (pocket, player2)
+function Voice.mute(kind)
+	local without = lang(CFG.voice_language).without
+	return without and without[kind] or false
+end
+
+function Voice.sayMute()
+	if Voice.mutedNote == CFG.voice_language then return end
+	Voice.mutedNote = CFG.voice_language
+	log("voice: nothing in use speaks " .. lang(CFG.voice_language).name)
+	Betty.chatLine("Open Comms", T("Pocket TTS and Player2 have no voices in %s. Use OmniVoice, ElevenLabs or OpenAI voices, or another voice language. Until then, only subtitles.", lang(CFG.voice_language).native))
+end
+
 function Voice.start()
 	if Voice.state ~= "off" then return end
 	Voice.state = "failed"
 	local dir = Betty.bridge.moddir()
 	if not Voice.dir then log("voice: no temp folder") return end
-	local engine = CFG.clone_engine == "omnivoice" and "omnivoice" or "pocket"
+	local engine = (CFG.clone_engine == "omnivoice" or Voice.mute("pocket")) and "omnivoice" or "pocket"
 	local python = Detect.python(engine)
+	if not python and Voice.mute("pocket") then
+		Betty.bridge.stop("tts-pocket")
+		Voice.sayMute()
+		return
+	end
 	if not python then
 		engine = engine == "pocket" and "omnivoice" or "pocket"
 		python = Detect.python(engine)
@@ -1496,6 +1516,7 @@ function Cloud.list(service, fn)
 		local list, any = {}, {}
 		if ok and type(data) == "table" and type(data.voices) == "table" then
 			local want = lang(CFG.voice_language).p2
+			if Voice.mute(service) then done({}) return end
 			for _, v in ipairs(data.voices) do
 				local id = v.id or v.voice_id
 				if id then
@@ -1659,14 +1680,14 @@ function Cast.resolve(m, fn)
 	local choice = Cast.choice(m)
 	if CFG.voice_engine == "none" then fn(nil) return end
 	local service, id = choice:match("^(%w+):(.+)$")
-	if service and Cloud.names[service] and Cloud.available(service) then fn(service, id) return end
+	if service and Cloud.names[service] and Cloud.available(service) and not Voice.mute(service) then fn(service, id) return end
 	local source = choice == "native" and "native" or CFG.voice_engine
-	if not Cloud.names[source] or not Cloud.available(source) then source = "native" end
+	if not Cloud.names[source] or not Cloud.available(source) or Voice.mute(source) then source = "native" end
 	if source == "native" then
 		Voice.start()
 		if Voice.usable() then fn("native") return end
 		source = "player2"
-		if not Cloud.available(source) then fn(nil) return end
+		if not Cloud.available(source) or Voice.mute(source) then fn(nil) return end
 	end
 	Cloud.list(source, function(list)
 		local pick = Cast.pick(m, source, list)
@@ -1708,11 +1729,18 @@ end
 -- Show new lines in the game's chat window. Never call its functions from here: it asks for the online user name,
 -- which the game forbids to code started by a mod, and the window was left half open (an error every frame).
 -- Instead we only set its state, and the game redraws it by itself on its next frame (the "stop fading" path of its onUpdate).
-function Betty.refreshChat()
+-- open = false: only redraw it if it is in use. The game's chat takes the keyboard when it opens (the space bar presses its
+-- buttons instead of firing), so it never opens by itself because somebody spoke.
+function Betty.refreshChat(open)
 	if Betty.window and Betty.window.shown then return end
 	local m = chatMenu()
-	if not m or m.typing or m.dragging then return end
+	if not m then return end
 	m.messagesOutdated = true
+	if m.typing or m.dragging then return end
+	if open == false then
+		if m.shown and m.active and not m.fadefactor then m.settoprow, m.fadefactor = nil, 1 end   -- redrawn on its next frame; it still fades at its time
+		return
+	end
 	m.settoprow = nil
 	m.lastInteraction = getElapsedTime()
 	m.shown, m.active, m.fadefactor = true, true, 1
@@ -1807,7 +1835,8 @@ function Betty.chatLine(who, text, thread)
 			announcement = true, teammessageoftheday = false, betty_ai = true,
 		})
 		Betty.trimChat()
-		Betty.refreshChat()
+		-- it opens for the answers to what the player wrote in it, and for the mod's own notices (connecting, no voice engine...)
+		Betty.refreshChat(getElapsedTime() - (Betty.lastSentAt or -1000) < 30 or (who == "Open Comms" and not thread))
 	else
 		log("chat not available; " .. who .. ": " .. text)
 	end
@@ -3458,7 +3487,7 @@ local function choices(list)
 end
 local function langChoices(withAuto)
 	local out = withAuto and { { "auto", T("Same as the menus") } } or {}
-	for _, c in ipairs({ "en", "es", "es-es", "de", "fr", "it", "pt" }) do out[#out + 1] = { c, LANG[c] and LANG[c].native or c } end
+	for _, c in ipairs({ "en", "es", "es-es", "de", "fr", "it", "pt", "ru" }) do out[#out + 1] = { c, LANG[c] and LANG[c].native or c } end
 	return out
 end
 local function minutes(list)
@@ -3584,6 +3613,10 @@ function Settings.apply(key)
 	if key == "ui_language" or key == "subtitle_language" then Lang.apply()
 	elseif key:find("^openai") then Cloud.lists.openai, Cast.auto.openai = nil, nil
 	elseif key == "voice_engine" or key == "betty_voice" then Cloud.prepare()
+	elseif key == "voice_language" then
+		Cloud.lists.player2, Cast.auto.player2 = nil, nil
+		if Voice.state ~= "off" then Voice.forget("off") end   -- the engine loads the new language
+		Cloud.prepare()
 	elseif key:find("^ai_") then
 		AI.found, AI.restUntil, AI.rest = {}, 0, 0
 		if AI.service() == "player2" and Betty.loginState == "idle" then Betty.login(nil, false) end

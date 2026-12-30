@@ -50,7 +50,9 @@ class Pocket:
 
     def __init__(self):
         from pocket_tts import TTSModel
-        name = self.LANGUAGES.get(cfg["language"][:2].lower(), "english")
+        name = self.LANGUAGES.get(cfg["language"][:2].lower())
+        if not name:
+            raise RuntimeError(f"Pocket TTS does not speak this language: {cfg['language']}")
         # "high": the 24-layer model except in English (there it is slower than real time on a CPU)
         variants = [name] if cfg["quality"] == "fast" else (
             ["english_2026-09_24l", name] if name == "english" and cfg["quality"] == "max" else

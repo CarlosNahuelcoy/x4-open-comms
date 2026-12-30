@@ -46,7 +46,7 @@ namespace OpenComms
 
         static string[] O(string id, string text) => new[] { id, text };
         static string[][] Minutes(params int[] list) => list.Select(m => O(m.ToString(), m == 0 ? T("Never", "Nunca") : T("About every {0} min", "Cada {0} min aprox.", m))).ToArray();
-        static readonly string[][] Languages = { O("en", "English"), O("es", "Español (Latinoamérica)"), O("es-es", "Español (España)"), O("de", "Deutsch"), O("fr", "Français"), O("it", "Italiano"), O("pt", "Português") };
+        static readonly string[][] Languages = { O("en", "English"), O("es", "Español (Latinoamérica)"), O("es-es", "Español (España)"), O("de", "Deutsch"), O("fr", "Français"), O("it", "Italiano"), O("pt", "Português"), O("ru", "Русский") };
 
         public static List<Setting> All()
         {
@@ -58,7 +58,7 @@ namespace OpenComms
             var list = new List<Setting>
             {
                 S(T("Languages", "Idiomas"), T("Each one is chosen apart: for example, voices in English with text in Spanish.", "Cada uno se elige por separado: por ejemplo, voces en inglés con texto en español.")),
-                C("voice_language", T("Voice: what they say", "Voz: lo que dicen"), Languages, T("English uses Betty's original voice.", "En inglés se usa la voz original de Betty.")),
+                C("voice_language", T("Voice: what they say", "Voz: lo que dicen"), Languages, T("English uses Betty's original voice. Russian needs OmniVoice, ElevenLabs or OpenAI voices.", "En inglés se usa la voz original de Betty. El ruso necesita OmniVoice, ElevenLabs o las voces de OpenAI.")),
                 C("subtitle_language", T("Text: subtitles and chat", "Texto: subtítulos y chat"), new[] { O("auto", T("Same as the menus", "Igual que los menús")) }.Concat(Languages).ToArray()),
                 C("ui_language", T("Menus: the window in the game", "Menús: la ventana del juego"), new[] { O("auto", T("Game language", "Idioma del juego")), O("en", "English"), O("es", "Español") }),
                 S(T("Artificial intelligence", "Inteligencia artificial")),
@@ -211,10 +211,10 @@ namespace OpenComms
             }
             var body = await Send(Request(HttpMethod.Get, service, service == "player2" ? "https://api.player2.game/v1/tts/voices" : "https://api.elevenlabs.io/v1/voices", id, null), service, stop).ConfigureAwait(false);
             var all = (Json.Read(Encoding.UTF8.GetString(body)).Get("voices") as object[] ?? new object[0]).OfType<Dictionary<string, object>>().ToList();
-            var want = new Dictionary<string, string> { ["es"] = "spanish", ["es-es"] = "spanish", ["de"] = "german", ["fr"] = "french", ["it"] = "italian", ["pt"] = "portuguese" }.TryGetValue(Settings.Get("voice_language"), out var w) ? w : "english";
+            var want = new Dictionary<string, string> { ["es"] = "spanish", ["es-es"] = "spanish", ["de"] = "german", ["fr"] = "french", ["it"] = "italian", ["pt"] = "portuguese", ["ru"] = "russian" }.TryGetValue(Settings.Get("voice_language"), out var w) ? w : "english";
             OnlineVoice Read(Dictionary<string, object> v) => new OnlineVoice { Service = service, Id = v.Str("id", "voice_id"), Name = v.Str("name"), Gender = Gender(v.Get("gender") != null ? v.Str("gender") : (v.Get("labels") as Dictionary<string, object>).Str("gender")) };
             var own = all.Where(v => service != "player2" || v.Str("language").ToLowerInvariant().Contains(want)).Select(Read).Where(v => v.Id != "").ToList();
-            return own.Count > 0 ? own : all.Select(Read).Where(v => v.Id != "").ToList();
+            return own.Count > 0 || (service == "player2" && want == "russian") ? own : all.Select(Read).Where(v => v.Id != "").ToList();
         }
 
         // a line in an online voice -> a .wav Windows can play

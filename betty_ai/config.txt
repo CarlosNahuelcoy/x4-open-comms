@@ -3,7 +3,8 @@
 # What you change there is saved to %LOCALAPPDATA%\BettyAI\settings.txt, which overrides this file
 # and survives mod updates. Lines starting with # are comments.
 
-# Language Betty and the crew SPEAK: en = Betty's original voice. Others: es, de, fr, it, pt
+# Language Betty and the crew SPEAK: en = Betty's original voice. Others: es, de, fr, it, pt, ru
+# (ru needs OmniVoice, ElevenLabs or OpenAI voices)
 voice_language = en
 
 # Language of the MENUS (this mod's window and settings): en, es, or auto = the game's language, if there is a
@@ -52,7 +53,7 @@ openai_voices = default
 pocket_quality = high
 pocket_steps = 4
 
-# Also copy what Betty and the crew say into the game chat window (true/false)
+# Also copy what Betty and the crew say into the game chat window (true/false). It does not open by itself.
 chat_echo = true
 
 # Betty reacts on her own to what happens: combat, missiles, hull, enemies, sectors, trade... (true/false)
