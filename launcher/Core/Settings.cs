@@ -73,6 +73,7 @@ namespace OpenComms
                 X("openai_url", T("Compatible service address", "Dirección del servicio compatible"), 200),
                 X("openai_model", T("Its voice model", "Su modelo de voz"), 100),
                 X("openai_voices", T("Its voices", "Sus voces"), 400, T("default, or a list such as: nova:f, onyx:m", "default, o una lista como: nova:f, onyx:m")),
+                C("voice_volume", T("Volume of these voices", "Volumen de estas voces"), new[] { 25, 50, 75, 100, 125, 150 }.Select(v => O(v.ToString(), v + " %")).ToArray(), T("In the game, they also follow its own master and voice volume.", "En el juego también siguen su volumen general y el de voces.")),
                 new Setting { Kind = Kind.Voices, Label = T("Voice of each character", "Voz de cada personaje") },
                 S("Betty"),
                 B("reactions", T("Reacts to what happens", "Reacciona a lo que pasa")),

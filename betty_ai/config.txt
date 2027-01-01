@@ -53,6 +53,9 @@ openai_voices = default
 pocket_quality = high
 pocket_steps = 4
 
+# Volume of the voices, in %. They also follow the game's own sound settings (master and voice)
+voice_volume = 100
+
 # Also copy what Betty and the crew say into the game chat window (true/false). It does not open by itself.
 chat_echo = true
 

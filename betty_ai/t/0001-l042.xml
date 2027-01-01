@@ -12,6 +12,8 @@
   </page>
   <page id="90105" title="Open Comms - language code" descr="Tells the mod which language the game is in" voice="no">
     <t id="1">cs</t>
+    <t id="2">Open Comms is not running. Turn off Protected UI Mode in the Extension Settings menu and restart the game.</t>
+    <t id="3">Open Comms could not load its file llm_bridge.dll. Install the mod again. On Linux it needs the Windows version of X4, run with Proton.</t>
   </page>
   <page id="90104" title="Open Comms - lines with lip movement" descr="Silent audio + generic lips; the mod rewrites the text" voice="yes">
     <t id="21">Open Comms line with lips... ......................................................................................................................................................................................................................................................................................................................................................................................................................................................................................</t>

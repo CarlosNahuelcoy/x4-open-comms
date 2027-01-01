@@ -79,6 +79,7 @@ local CFG = {
 	openai_voices = "default",                -- voices of that service: "name:f, name:m, ..."; default = OpenAI's
 	pocket_quality = "high",
 	pocket_steps = 4,
+	voice_volume = 100,                       -- %, on top of the game's own volume settings (master and voice)
 	chat_echo = true,                         -- also copy what they say to the game's chat window
 	reactions = true,                         -- Betty reacts on her own to what happens (combat, sectors, trade...)
 	reactivity = "normal",                    -- low | normal | high: how much she comments on what is not urgent
@@ -995,7 +996,44 @@ local ES_WORDS = { de = 1, la = 1, el = 1, que = 1, los = 1, las = 1, y = 1, una
 	al = 1, se = 1, su = 1, lo = 1, muy = 1, pero = 1, ["está"] = 1, estamos = 1, hay = 1, tu = 1, nos = 1, ya = 1, como = 1 }
 local EN_WORDS = { the = 1, ["and"] = 1, you = 1, to = 1, of = 1, is = 1, a = 1, it = 1, we = 1, i = 1, are = 1, ["in"] = 1, that = 1,
 	["for"] = 1, your = 1, with = 1, on = 1, at = 1, this = 1, be = 1, have = 1, ["not"] = 1, but = 1, our = 1 }
+-- letters of another alphabet: a voice that speaks English reads Russian or Chinese letters as noise
+local OTHER_ALPHABET = "[\208-\211\227-\237][\128-\191]"
+local function otherAlphabet(text)
+	local other, latin = 0, 0
+	for w in text:gmatch("[%a\128-\255]+") do
+		if w:find(OTHER_ALPHABET) then other = other + (w:byte() >= 227 and math.ceil(#w / 6) or 1) elseif #w > 1 then latin = latin + 1 end
+	end
+	return other, latin
+end
+
+-- a whole line in an alphabet this voice does not read (a name or two do not count)
+local function unreadable(text)
+	local other, latin = otherAlphabet(text or "")
+	if CFG.voice_language == "ru" then return other == 0 and latin >= 4 end
+	return other > latin and (other >= 3 or latin == 0)
+end
+Betty.unreadable = unreadable
+
+-- what the voice gets: the Russian letters that are left (names) written with Latin ones; the subtitle keeps the original
+local CYRILLIC = {}
+do
+	local low = { "а", "a", "б", "b", "в", "v", "г", "g", "д", "d", "е", "e", "ё", "yo", "ж", "zh", "з", "z", "и", "i", "й", "y", "к", "k", "л", "l", "м", "m", "н", "n", "о", "o", "п", "p",
+		"р", "r", "с", "s", "т", "t", "у", "u", "ф", "f", "х", "kh", "ц", "ts", "ч", "ch", "ш", "sh", "щ", "shch", "ъ", "", "ы", "y", "ь", "", "э", "e", "ю", "yu", "я", "ya", "і", "i", "ї", "yi", "є", "ye" }
+	local up = { "А", "Б", "В", "Г", "Д", "Е", "Ё", "Ж", "З", "И", "Й", "К", "Л", "М", "Н", "О", "П", "Р", "С", "Т", "У", "Ф", "Х", "Ц", "Ч", "Ш", "Щ", "Ъ", "Ы", "Ь", "Э", "Ю", "Я", "І", "Ї", "Є" }
+	for i, c in ipairs(up) do
+		local to = low[i * 2]
+		CYRILLIC[low[i * 2 - 1]] = to
+		CYRILLIC[c] = to:sub(1, 1):upper() .. to:sub(2)
+	end
+end
+function Betty.readable(text)
+	if CFG.voice_language == "ru" or not text:find(OTHER_ALPHABET) then return text end
+	text = text:gsub("[\208-\211][\128-\191]", function(c) return CYRILLIC[c] or "" end)
+	return (text:gsub("[\227-\237][\128-\191][\128-\191]", ""))
+end
+
 local function wrongLanguage(text)
+	if text and unreadable(text) then return true end
 	if CFG.voice_language ~= "en" or subLang():sub(1, 2) ~= "es" or not text then return false end
 	local es, en = 0, 0
 	for w in text:lower():gmatch("[%a\128-\255]+") do
@@ -1182,14 +1220,20 @@ function Betty.ask(userText, onReply, who, thread)
 		-- remember what was really said: the model imitates its own earlier lines
 		if who then hist = who.reload() else hist = Betty.crew.hist(Betty.crew.betty()) end
 		hist[#hist + 1] = Betty.memory.stamp({ role = "user", content = userText })
-		hist[#hist + 1] = Betty.memory.stamp({ role = "assistant", content = subs and ("VOICE: " .. voice .. "\nSUBS: " .. subs) or voice })
+		local said = Betty.memory.stamp({ role = "assistant", content = subs and ("VOICE: " .. voice .. "\nSUBS: " .. subs) or voice })
+		hist[#hist + 1] = said
 		while #hist > CFG.maxHistory do table.remove(hist, 1) end
 		if who then pcall(who.onHistory) else Betty.crew.save(Betty.crew.betty()) end
-		if bilingual() and wrongLanguage(voice) then
-			log("voice came in " .. lang(subLang()).name .. ": translating to " .. lang(CFG.voice_language).name)
+		if wrongLanguage(voice) then
+			log("voice came in another language: translating to " .. lang(CFG.voice_language).name)
 			local original = voice
 			toVoiceLanguage(original, function(fixed)
-				if fixed then onReply(fixed, status, original, actions)
+				if fixed then
+					local shown = bilingual() and original or nil
+					-- remembered as it was said, or the next answers would imitate the mistake
+					said.content = shown and ("VOICE: " .. fixed .. "\nSUBS: " .. shown) or fixed
+					if who then pcall(who.onHistory) else Betty.crew.save(Betty.crew.betty()) end
+					onReply(fixed, status, shown, actions)
 				else onReply(voice, status, subs, actions) end
 			end)
 			return
@@ -1532,6 +1576,17 @@ function Cloud.list(service, fn)
 	else httpTo("GET", "https://api.elevenlabs.io/v1/voices", plainHeaders(service), "", read) end
 end
 
+-- n bytes of a uint8_t buffer as a string. Not with ffi.string(buffer, n): the game's own ignores n and stops at the first zero
+local function bytes(buf, n)
+	local t, c = {}, {}
+	for at = 0, n - 1, 4096 do
+		local k = math.min(4096, n - at)
+		for i = 1, k do c[i] = buf[at + i - 1] end
+		t[#t + 1] = string.char(unpack(c, 1, k))
+	end
+	return table.concat(t)
+end
+
 local B64 = ffi.new("uint8_t[256]")
 do
 	local abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
@@ -1548,7 +1603,7 @@ local function unbase64(s)
 		out[o], out[o + 1], out[o + 2] = math.floor(v / 65536), math.floor(v / 256) % 256, v % 256
 		o = o + 3
 	end
-	return ffi.string(out, n)
+	return bytes(out, n)
 end
 
 local function le(n, bytes)
@@ -1590,6 +1645,64 @@ local function toWav(audio, rate)
 		"data" .. le(#pcm, 4) .. pcm, #pcm / (rate * block)
 end
 Cloud.toWav, Cloud.unbase64 = toWav, unbase64
+
+-- The mod plays its own audio, apart from the game's: it has to follow the game's volume by itself
+function Cloud.volume()
+	local v = math.max(0, math.min(200, CFG.voice_volume)) / 100
+	for _, name in ipairs({ "master", "voice" }) do
+		local ok, x = pcall(function() return GetVolumeOption(name) end)
+		if ok and type(x) == "number" then v = v * math.max(0, math.min(1, x)) end
+	end
+	local ok, on = pcall(function() return GetSoundOption() end)
+	if ok and on == false then v = 0 end
+	return v
+end
+
+-- a WAV of ours with every voice at the loudness of the game's own lines (about -19 dB), times the volume
+local LOUDNESS = 0.11
+function Cloud.level(wav, volume)
+	local at = wav:find("data", 13, true)
+	if wav:sub(1, 4) ~= "RIFF" or not at or readLe(wav, 35, 2) ~= 16 then return nil end
+	local head, n = at + 7, math.floor((#wav - at - 7) / 2)
+	if n < 400 then return nil end
+	local s, out = ffi.new("int16_t[?]", n), ffi.new("uint8_t[?]", n * 2)
+	for i = 0, n - 1, 2048 do
+		local b = { wav:byte(head + i * 2 + 1, head + math.min(n, i + 2048) * 2) }
+		for k = 1, #b, 2 do
+			local x = b[k] + b[k + 1] * 256
+			s[i + (k - 1) / 2] = x > 32767 and x - 65536 or x
+		end
+	end
+	-- only the pieces with voice count, not the silences
+	local sum, used, peak = 0, 0, 1
+	for i = 0, n - 400, 400 do
+		local e = 0
+		for k = i, i + 399 do local x = s[k]; e = e + x * x; if x < 0 then x = -x end; if x > peak then peak = x end end
+		e = e / 400
+		if e > 10000 then sum, used = sum + e, used + 1 end
+	end
+	local gain = used > 0 and LOUDNESS * 32768 / math.sqrt(sum / used) or 1
+	gain = math.max(0.1, math.min(3, gain)) * volume
+	gain = math.min(gain, 32000 / peak)   -- never distorted
+	for i = 0, n - 1 do
+		local x = math.floor(s[i] * gain + 0.5) % 65536
+		out[i * 2], out[i * 2 + 1] = x % 256, math.floor(x / 256)
+	end
+	return wav:sub(1, head) .. bytes(out, n * 2)
+end
+
+function Cloud.play(path)
+	local volume = Cloud.volume()
+	if volume <= 0.001 then return end
+	local ok, new = pcall(function()
+		local wav = Cloud.level(Betty.bridge.readfile(path) or "", volume)
+		Cloud.turn = ((Cloud.turn or 0) + 1) % 4
+		local out = Voice.dir .. "play_" .. Cloud.turn .. ".wav"
+		return wav and Betty.bridge.writefile(out, wav) and out
+	end)
+	if not ok and not Cloud.levelFailed then Cloud.levelFailed = true; log("voice: could not set the volume: " .. tostring(new)) end
+	return Betty.bridge.play(ok and new or path)
+end
 
 -- cb({ ok, seconds, error }). Two at a time: the free plans refuse more
 function Cloud.say(service, id, text, out, cb)
@@ -1981,7 +2094,7 @@ function Speech.update()
 	end
 	local seconds = item.seconds
 	if item.wav then
-		Betty.bridge.play(item.wav)
+		Cloud.play(item.wav)
 	end
 	Speech.playing = item
 	Speech.nextAt = now + (seconds or estimate(sub)) + 0.25
@@ -2050,9 +2163,10 @@ function Betty.say(text, subsText, opts)
 	-- voice, sentence by sentence: each one is heard as soon as it is ready
 	for i, it in ipairs(items) do
 		local out = Voice.dir .. "say_" .. (n % 50) .. "_" .. i .. ".wav"
-		if CFG.voice_engine == "none" then it.audioDone = true
+		local spoken = (CFG.voice_language == "ru" or not unreadable(it.text)) and Betty.readable(it.text) or ""
+		if CFG.voice_engine == "none" or not spoken:find("%w") and not spoken:find("[\195\208\209]") then it.audioDone = true
 		else
-			Cast.say(opts.member, it.text, out, function(r)
+			Cast.say(opts.member, spoken, out, function(r)
 				if r.ok then it.wav, it.seconds = out, r.seconds
 				else log("voice: " .. tostring(r.error)) end
 				it.audioDone = true
@@ -2954,7 +3068,7 @@ function Scene.write(cast, withBetty, topic)
 				pending = pending + 1
 				local original = l.voice
 				toVoiceLanguage(original, function(fixed)
-					if fixed then l.voice, l.subs = fixed, original end
+					if fixed then l.voice, l.subs = fixed, bilingual() and original or nil end
 					pending = pending - 1
 					if pending == 0 then Scene.play(lines, cast, withBetty) end
 				end)
@@ -3567,6 +3681,8 @@ function Settings.layout()
 			note = T("Pocket and OmniVoice are free and run on your computer. Online voices use your own account and may cost money.") },
 		{ key = "clone_engine", label = T("Clone them with"), kind = "choice", restart = true,
 			options = { { "pocket", T("Pocket TTS (recommended)") }, { "omnivoice", T("OmniVoice (powerful NVIDIA card)") } } },
+		{ key = "voice_volume", label = T("Volume of these voices"), kind = "choice", options = { { 25, "25 %" }, { 50, "50 %" }, { 75, "75 %" }, { 100, "100 %" }, { 125, "125 %" }, { 150, "150 %" } },
+			note = T("They also follow the game's own volume: Settings, Sound, master and voice.") },
 		{ button = T("Voice of each character..."), mode = "voices" },
 		{ secret = "elevenlabs", label = T("ElevenLabs key") },
 		{ secret = "openai", label = T("OpenAI (or compatible) key") },
@@ -3811,7 +3927,7 @@ function Cast.listen(m)
 	Voice.preview = (Voice.preview or 0) + 1
 	local mine, out = Voice.preview, Voice.dir .. "preview_" .. (Voice.preview % 5) .. ".wav"
 	Cast.say(m, text, out, function(r)
-		if r.ok then if mine == Voice.preview then Betty.bridge.play(out) end
+		if r.ok then if mine == Voice.preview then Cloud.play(out) end
 		else log("voices: " .. tostring(r.error)); Betty.chatLine("Open Comms", T("That voice did not work: %s", tostring(r.error):sub(1, 150))) end
 	end)
 end
@@ -4001,7 +4117,11 @@ function Settings.watch()
 end
 
 local function init()
-	local f, err = package.loadlib(CFG.dll, "luaopen_llm_bridge")
+	-- the MD script asks after loading a save, and tells the player if nobody answers (see StartCheck)
+	RegisterEvent("betty_ai.ping", function() AddUITriggeredEvent("betty_ai", "pong", Betty.bridge and "ok" or package and "nodll" or "protected") end)
+	if not package then log("Protected UI Mode is on: the game does not allow the DLL") return end
+	local loaded, f, err = pcall(function() return package.loadlib(CFG.dll, "luaopen_llm_bridge") end)
+	if not loaded then f, err = nil, f end
 	if not f then
 		log("could not load the DLL: " .. tostring(err))
 		return

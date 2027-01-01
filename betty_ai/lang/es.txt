@@ -368,3 +368,9 @@ es: IA: %s
 
 en: Pocket TTS and Player2 have no voices in %s. Use OmniVoice, ElevenLabs or OpenAI voices, or another voice language. Until then, only subtitles.
 es: Pocket TTS y Player2 no tienen voces en %s. Usa OmniVoice, ElevenLabs o las voces de OpenAI, u otro idioma de voz. Mientras tanto, solo subtítulos.
+
+en: Volume of these voices
+es: Volumen de estas voces
+
+en: They also follow the game's own volume: Settings, Sound, master and voice.
+es: También siguen el volumen del juego: Ajustes, Sonido, general y voces.

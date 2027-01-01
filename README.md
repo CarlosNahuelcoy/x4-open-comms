@@ -112,7 +112,10 @@ Start the game with `-logfile open_comms.log` and look for `[BETTY_AI]` in `Docu
 
 | | |
 |---|---|
-| F11 does nothing | the mod is not enabled, or *Protected UI Mode* is on |
+| F11 does nothing | the mod is not enabled, or *Protected UI Mode* is on. Load a game or start a new one: a few seconds later a message says what is missing |
+| Linux | the mod uses a Windows DLL, so it cannot run in the Linux version of X4. With the Windows version and Proton it may work, but it has not been tested. The launcher and the local voices are for Windows |
+| The voices are too loud or too quiet | they follow the game's master and voice volume; *Volume of these voices*, in the settings, changes only theirs |
+| Talking with a microphone | not available: you write, they answer out loud |
 | "... does not accept your key" | copy the key again, whole, in the settings. A ChatGPT or Gemini subscription is not an API key |
 | No voice | the log says which engine it found. `install.bat -DetectOnly` does too |
 | "Pocket TTS cannot clone..." | the Hugging Face part of step 5 in [INSTALL.md](INSTALL.md) |

@@ -155,6 +155,53 @@
       </actions>
     </cue>
 
+    <!-- ================= Is the Lua part running? ================= -->
+    <!-- With Protected UI Mode on the game does not load it, and F11 would do nothing without a word -->
+    <cue name="StartCheck" instantiate="true">
+      <conditions>
+        <check_any>
+          <event_game_loaded />
+          <event_cue_signalled cue="md.Setup.Start" />
+        </check_any>
+      </conditions>
+      <actions>
+        <set_value name="md.BettyAI.Events.$LuaState" exact="'none'" />
+      </actions>
+      <!-- a delay counts from the start of the parent, not from the previous step: first ask, later look -->
+      <cues>
+        <cue name="StartCheckAsk">
+          <delay exact="6s" />
+          <actions>
+            <raise_lua_event name="'betty_ai.ping'" />
+          </actions>
+        </cue>
+        <cue name="StartCheckResult">
+          <delay exact="12s" />
+          <actions>
+            <set_value name="$state" exact="@md.BettyAI.Events.$LuaState" />
+            <do_if value="$state == 'none' or $state == 'nodll' or $state == 'protected'">
+              <set_value name="md.BettyAI.Events.$LuaState" exact="'told'" />
+              <set_value name="$text" exact="if $state == 'nodll' then {90105, 3} else {90105, 2}" />
+              <debug_text text="'[BETTY_AI] start check: ' + $state" filter="error" />
+              <show_help custom="$text" duration="20s" />
+              <show_notification text="$text" timeout="20s" />
+            </do_if>
+            <do_else>
+              <debug_text text="'[BETTY_AI] start check: ' + $state" filter="error" />
+            </do_else>
+          </actions>
+        </cue>
+      </cues>
+    </cue>
+    <cue name="StartCheckAnswer" instantiate="true">
+      <conditions>
+        <event_ui_triggered screen="'betty_ai'" control="'pong'" />
+      </conditions>
+      <actions>
+        <set_value name="md.BettyAI.Events.$LuaState" exact="event.param3" />
+      </actions>
+    </cue>
+
     <!-- ================= Events ================= -->
     <cue name="Events">
       <actions>
